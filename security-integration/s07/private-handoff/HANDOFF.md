@@ -19,3 +19,12 @@ without adding fields to the accepted record shape or changing the default
 renderer bytes. For example, `partial` and `failed` both project to `blocked`
 but are not interchangeable as descriptions of what was declared. No text,
 identity, digest or evidence is accepted or checked, and qualification is HELD.
+
+### Combined offline planning note
+
+Pass the count-only result of `preview_compatible_280` and the separate return
+value of `project_supported` to `planning_handoff.render_text(plan, view)` or
+`render_json(plan, view)`. A fully overlapping cohort added zero distinct
+entries; the aggregate cannot quantify partial overlap. Missing declarations
+and dependency-supported status are separate from verified evidence. The
+note is always HELD. Neither rendering changes the plan or performs any stage.

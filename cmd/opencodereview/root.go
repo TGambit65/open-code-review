@@ -62,6 +62,7 @@ func init() {
 	rootCmd.AddCommand(authCmd)
 	rootCmd.AddCommand(llmCmd)
 	rootCmd.AddCommand(rulesCmd)
+	rootCmd.AddCommand(checksCmd)
 	rootCmd.AddCommand(viewerCmd)
 	rootCmd.AddCommand(completionCmd)
 }
@@ -72,7 +73,7 @@ func commandNeedsGit(cmd *cobra.Command) bool {
 		topLevel = topLevel.Parent()
 	}
 	switch topLevel.Name() {
-	case "review", "scan", "delegate":
+	case "review", "scan", "delegate", "checks":
 		return true
 	default:
 		return false

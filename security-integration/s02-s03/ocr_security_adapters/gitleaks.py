@@ -97,6 +97,9 @@ def normalize(raw, snapshot, views, policy, inventory, evidence, context=None, c
             else:
                 if native["Secret"] != "REDACTED":
                     raise Refusal("native_report_not_redacted")
+                # finding() reads two null lines as a file-level result.
+                integer(native["StartLine"], 1)
+                integer(native["EndLine"], 1)
                 record = finding("gitleaks", item, snapshot, inventory, raw, native["RuleID"], "High", native["StartLine"], native["EndLine"], ordinal)
             if record["id"] not in seen:
                 seen.add(record["id"])

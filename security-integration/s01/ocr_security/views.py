@@ -31,7 +31,7 @@ def materialize_views(snapshot, context, release_ref=None):
         for item in document["entries"]:
             fields(item, ("opaque_id", "original_sha256", "ranges"))
             opaque_id = item["opaque_id"]
-            if opaque_id not in by_id or opaque_id in releases:
+            if type(opaque_id) is not str or opaque_id not in by_id or opaque_id in releases:
                 raise Refusal("invalid_release")
             entry = by_id[opaque_id]
             if sha(item["original_sha256"]) != entry.sha256:

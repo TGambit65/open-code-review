@@ -99,5 +99,39 @@
     "evidence_sha256",
     "state"
   ],
-  "$comment": "Documentation schema only. Runtime uses bounded local validators; no remote schema resolution or fetch."
+  "$comment": "Documentation schema only. Runtime uses bounded local validators; no remote schema resolution or fetch.",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "s04-finding-exception"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "exception_approved"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "s04-finding-resolution"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "independently_resolved"
+          }
+        }
+      }
+    }
+  ]
 }

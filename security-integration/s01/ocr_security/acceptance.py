@@ -21,8 +21,7 @@ def qualify_sprint(subject, policy, context, stage_refs, decision_ref, now):
     subject_digest = digest(canonical(subject))
     if set(stage_refs) != set(STAGES[:-1]):
         raise Refusal("missing_stage_evidence")
-    actors = {}
-    refs = {}
+    actors, refs, times = {}, {}, {}
     for stage, ref in stage_refs.items():
         evidence = resolve_document(ref, context, "sprint-stage-evidence")
         fields(evidence, ("schema_version", "kind", "stage", "subject_sha256", "policy_sha256", "state",
@@ -31,12 +30,17 @@ def qualify_sprint(subject, policy, context, stage_refs, decision_ref, now):
             raise Refusal("stale_stage_evidence")
         text(evidence["actor"])
         sha(evidence["artifact_sha256"])
-        if utc(evidence["at"]) > now or evidence["state"] != "complete":
+        times[stage] = utc(evidence["at"])
+        if times[stage] > now or evidence["state"] != "complete":
             raise Refusal("incomplete_stage_evidence")
         expected_ids = ["S01.V01", "S01.V02", "S01.V03", "S01.V04"] if stage == "applicable_validation" else []
         if evidence["validation_ids"] != expected_ids:
             raise Refusal("incomplete_validation")
         actors[stage], refs[stage], stages[stage] = evidence["actor"], ref.sha256, "complete"
+    # The contract fixes this order, so later evidence cannot support an earlier stage.
+    ordered = [times[stage] for stage in STAGES[:-1]]
+    if ordered != sorted(ordered):
+        raise Refusal("out_of_order_stage_evidence")
     if actors["implementation"] == actors["independent_review"]:
         raise Refusal("review_not_independent")
     decision = resolve_document(decision_ref, context, "independent-sprint-decision")
@@ -45,6 +49,8 @@ def qualify_sprint(subject, policy, context, stage_refs, decision_ref, now):
         raise Refusal("stale_acceptance")
     if decision["actor"] == actors["implementation"] or decision["decision"] != "QUALIFIED_S01" or utc(decision["at"]) > now:
         raise Refusal("acceptance_not_independent")
+    if utc(decision["at"]) < ordered[-1]:
+        raise Refusal("out_of_order_stage_evidence")
     text(decision["actor"])
     stages["acceptance"] = "complete"
     return {"schema_version": "1.0", "kind": "sprint-qualification", "subject": subject,

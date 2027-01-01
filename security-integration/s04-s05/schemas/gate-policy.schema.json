@@ -55,7 +55,24 @@
       },
       "maxItems": 5,
       "minItems": 3,
-      "uniqueItems": true
+      "uniqueItems": true,
+      "allOf": [
+        {
+          "contains": {
+            "const": "Critical"
+          }
+        },
+        {
+          "contains": {
+            "const": "High"
+          }
+        },
+        {
+          "contains": {
+            "const": "Medium"
+          }
+        }
+      ]
     },
     "exception_owners": {
       "type": "array",

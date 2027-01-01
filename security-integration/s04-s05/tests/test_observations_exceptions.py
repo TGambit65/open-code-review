@@ -68,6 +68,8 @@ class ObservationTests(unittest.TestCase):
                 with self.assertRaises(Refusal):call(dict(value,observation_ids=ids+[ids[0]]))
         schema=json.loads((Path(__file__).parents[1]/'schemas/finding-decision.schema.json').read_text())
         self.assertEqual(schema['properties']['observation_ids']['maxItems'],exceptions.MAX_DECISION_OBSERVATIONS)
+        self.assertEqual({rule['if']['properties']['kind']['const']:rule['then']['properties']['state']['const'] for rule in schema['allOf']},
+                         {'s04-finding-exception':'exception_approved','s04-finding-resolution':'independently_resolved'})
 
     def test_decision_parser_does_not_relax_other_document_limits(self):
         from ocr_security_adapters.data import bounded_json
@@ -76,9 +78,12 @@ class ObservationTests(unittest.TestCase):
         raw=canonical({'observation_ids':ids})
         self.assertEqual(exceptions.decision_document(raw)['observation_ids'],ids)
         with self.assertRaises(Refusal):bounded_json(raw)
-        ref=TrustedRef('/synthetic-generic',digest(raw))
-        with patch('ocr_security_gate.contracts.read_ref',return_value=raw):
-            with self.assertRaises(Refusal):pinned(ref,None,'other')
+        def generic(count):
+            document=canonical({'schema_version':'1.0','kind':'other','observation_ids':ids[:count]})
+            with patch('ocr_security_gate.contracts.read_ref',return_value=document):
+                return pinned(TrustedRef('/synthetic-generic',digest(document)),None,'other')[0]
+        self.assertEqual(generic(4096)['observation_ids'],ids[:4096])
+        with self.assertRaises(Refusal):generic(4097)
         for extra in ({'other':[0]*4097},{'other':'x'*65537}):
             with self.assertRaises(Refusal):exceptions.decision_document(canonical(dict(extra,observation_ids=ids)))
         with self.assertRaises(Refusal):exceptions.decision_document(raw+b' '*1048576)

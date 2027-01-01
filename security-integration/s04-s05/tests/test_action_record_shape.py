@@ -100,5 +100,14 @@ class ActionShapeTests(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, 'action_history_capacity'):
             w.begin_attempt(replace(self.record(), attempts=2**63-1), 'e'*64)
 
+    def test_full_history_is_held_not_offered_a_retry(self):
+        history=tuple(f'{i:064x}' for i in range(4096))
+        failed=replace(self.record(), outcome='failed', known_not_executed=True)
+        self.assertEqual(w.action_handoff(failed, 'e'*64)['action'], 'root_consider_one_supported_retry')
+        initial=w.ActionRecord('a'*64, 'b'*64, 'publish')
+        for record in (failed, initial):
+            for full in (replace(record, used_authorizations=history), replace(record, attempts=2**63-1)):
+                self.assertEqual(w.action_handoff(full, 'e'*64)['action'], 'retain_exact_hold')
+
 
 if __name__ == '__main__': unittest.main()

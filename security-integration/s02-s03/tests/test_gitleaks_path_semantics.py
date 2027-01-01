@@ -114,8 +114,8 @@ class GitleaksPathTests(unittest.TestCase):
 
     def test_content_rule_still_requires_redacted_secret_and_real_lines(self):
         snap, views = sample('secret.tf')
-        for secret, start in (('', 1), ('RAW', 1), ('REDACTED', 0)):
-            raw = {'RuleID': 'hashicorp-tf-password', 'StartLine': start, 'EndLine': 1,
+        for secret, start, end in (('', 1, 1), ('RAW', 1, 1), ('REDACTED', 0, 1), ('REDACTED', None, None)):
+            raw = {'RuleID': 'hashicorp-tf-password', 'StartLine': start, 'EndLine': end,
                    'File': '/input/item-0000.tf', 'Secret': secret, 'Match': ''}
             self.assertEqual(normalized(snap, views, [raw], 'hashicorp-tf-password')['process_status'], 'parser_error')
 

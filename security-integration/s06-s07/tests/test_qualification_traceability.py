@@ -43,9 +43,11 @@ class QualificationTests(unittest.TestCase):
     def test_wrong_source_scope_expired_future_and_unknown_stage_refuse(self):
         for change in ({'source_sha256':'0'*64},{'scope_sha256':'0'*64},{'expires_at':'2026-11-06T00:30:00Z'},
                        {'issued_at':'2026-11-07T00:00:00Z'},{'stage':'activation'},{'extra':True}):
-            documents=self.documents();path='/fixture-implementation';row=json.loads(documents[path]);row.update(change)
-            documents[path]=canonical(row)
-            with self.subTest(change=change),self.assertRaises(Refusal):self.call(documents)
+            # Alone, so that no later receipt is refused for pinning the original.
+            path='/fixture-implementation';row=json.loads(self.documents()[path])
+            self.assertEqual(self.call({path:canonical(row)})['stages']['implementation']['result'],'passed')
+            row.update(change)
+            with self.subTest(change=change),self.assertRaises(Refusal):self.call({path:canonical(row)})
     def test_final_review_requires_exact_complete_earlier_receipt_set(self):
         for mode in ('missing','changed','prior_failed'):
             documents=self.documents();path='/fixture-independent_evidence_review';row=json.loads(documents[path])
@@ -54,6 +56,7 @@ class QualificationTests(unittest.TestCase):
             else:
                 render=json.loads(documents['/fixture-rendering']);render['result']='blocked'
                 documents['/fixture-rendering']=canonical(render)
+                row['input_receipts']['rendering']=digest(documents['/fixture-rendering'])
             documents[path]=canonical(row)
             with self.subTest(mode=mode),self.assertRaises(Refusal):self.call(documents)
     def test_validation_cannot_precede_preservation(self):

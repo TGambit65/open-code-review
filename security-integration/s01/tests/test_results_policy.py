@@ -169,7 +169,7 @@ class ResultsPolicyTests(unittest.TestCase):
             self.assertIn("unresolved_required_finding", result["blockers"])
             self.assertEqual(result["target_security_acceptance"], "NOT_ASSESSED")
 
-    def test_independent_qualification_requires_all_current_stage_refs(self):
+    def qualification(self, decided="2026-11-01T00:00:00Z", **times):
         subject = {"repository": {"name": "synthetic/fixture", "id": 123}, "base_commit": "1" * 40,
                    "head_commit": "2" * 40, "frozen_diff_sha256": "3" * 64, "source_manifest_sha256": "4" * 64}
         refs = {}
@@ -177,17 +177,32 @@ class ResultsPolicyTests(unittest.TestCase):
             refs[stage] = self.fixture.write_ref({"schema_version": "1.0", "kind": "sprint-stage-evidence", "stage": stage,
                                                  "subject_sha256": digest(canonical(subject)), "policy_sha256": self.fixture.policy.sha256,
                                                  "state": "complete", "actor": "writer" if stage == "implementation" else "independent-" + stage,
-                                                 "at": "2026-11-01T00:00:00Z", "artifact_sha256": "5" * 64,
+                                                 "at": times.get(stage, "2026-11-01T00:00:00Z"), "artifact_sha256": "5" * 64,
                                                  "validation_ids": ["S01.V01", "S01.V02", "S01.V03", "S01.V04"] if stage == "applicable_validation" else []})
         decision = self.fixture.write_ref({"schema_version": "1.0", "kind": "independent-sprint-decision",
                                            "subject_sha256": digest(canonical(subject)), "policy_sha256": self.fixture.policy.sha256,
                                            "stage_refs": {stage: ref.sha256 for stage, ref in refs.items()}, "actor": "independent-reviewer",
-                                           "at": "2026-11-01T00:00:00Z", "decision": "QUALIFIED_S01"})
-        qualified = qualify_sprint(subject, self.fixture.policy, self.fixture.context, refs, decision, self.now)
+                                           "at": decided, "decision": "QUALIFIED_S01"})
+        return subject, self.fixture.policy, self.fixture.context, refs, decision, self.now
+
+    def test_independent_qualification_requires_all_current_stage_refs(self):
+        arguments = self.qualification()
+        qualified = qualify_sprint(*arguments)
         self.assertEqual(qualified["sprint_qualification"], "QUALIFIED_S01")
         self.assertEqual(qualified["target_security_acceptance"], "NOT_ASSESSED")
+        subject, policy, context, refs, decision, now = arguments
         incomplete = dict(refs); incomplete.pop("applicable_validation")
-        with self.assertRaises(Refusal): qualify_sprint(subject, self.fixture.policy, self.fixture.context, incomplete, decision, self.now)
+        with self.assertRaises(Refusal): qualify_sprint(subject, policy, context, incomplete, decision, now)
+
+    def test_qualification_requires_the_contract_order(self):
+        early, late = "2026-10-31T00:00:00Z", "2026-11-01T06:00:00Z"
+        ordered = self.qualification(late, implementation=early, applicable_validation=late)
+        self.assertEqual(qualify_sprint(*ordered)["sprint_qualification"], "QUALIFIED_S01")
+        for decided, times in ((late, {"applicable_validation": early}), (late, {"remote_preservation": late}),
+                               (late, {"implementation": late}), (early, {})):
+            with self.subTest(decided=decided, times=times), self.assertRaises(Refusal) as refused:
+                qualify_sprint(*self.qualification(decided, **times))
+            self.assertEqual(refused.exception.code, "out_of_order_stage_evidence")
 
 
 class HarnessEvidenceTests(unittest.TestCase):

@@ -116,14 +116,14 @@ def build_snapshot(selection_ref, context, policy):
             fields(item, ("path", "source", "change_kind", "base_blob", "head_blob", "side",
                           "required_ranges", "surfaces", "selected", "reason", "sha256", "bytes"))
             path = relative_path(item["path"])
-            if item["change_kind"] not in CHANGES or item["side"] not in ("base", "head", "context", "error"):
+            if type(item["change_kind"]) is not str or item["change_kind"] not in CHANGES or item["side"] not in ("base", "head", "context", "error"):
                 raise Refusal("invalid_identity")
             base_blob, head_blob = git_id(item["base_blob"], True), git_id(item["head_blob"], True)
             if type(item["selected"]) is not bool:
                 raise Refusal("invalid_selection")
             reason = text(item["reason"], 512)
             surfaces = item["surfaces"]
-            if type(surfaces) is not list or not surfaces or len(set(surfaces)) != len(surfaces) or not set(surfaces) <= SURFACES:
+            if type(surfaces) is not list or not surfaces or any(type(x) is not str for x in surfaces) or len(set(surfaces)) != len(surfaces) or not set(surfaces) <= SURFACES:
                 raise Refusal("invalid_surface")
             size = integer(item["bytes"], 0, 1048576)
             expected_sha = sha(item["sha256"]) if item["sha256"] is not None else None

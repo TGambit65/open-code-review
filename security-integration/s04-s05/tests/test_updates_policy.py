@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 alibaba/open-code-review Contributors
 """Authored offline regressions; not executed during implementation."""
+import json
 import unittest
+from pathlib import Path
 from dataclasses import replace
 import support
 from ocr_security.common import Refusal,canonical,digest
@@ -12,12 +14,21 @@ class UpdatesPolicyTests(unittest.TestCase):
     def test_external_policy_cannot_drop_required_security(self):
         for changes in ({"required_adapters":["ocr"]},{"blocking_severities":["High"]},{"candidate_controls":"effective"},{"required_datasets":[]}):
             with self.subTest(changes=changes),self.assertRaises(Refusal):support.policy(**changes).value()
+    def test_schema_requires_the_mandatory_blocking_severities(self):
+        schema=json.loads((Path(__file__).parents[1]/'schemas/gate-policy.schema.json').read_text())
+        mandatory=[rule['contains']['const'] for rule in schema['properties']['blocking_severities']['allOf']]
+        self.assertEqual(mandatory,['Critical','High','Medium'])
+        for missing in mandatory:
+            severities=[x for x in contracts.SEVERITIES if x!=missing]
+            with self.subTest(missing=missing),self.assertRaisesRegex(Refusal,'unsafe_findings_policy'):
+                support.policy(blocking_severities=severities).value()
     def test_policy_source_identity_is_exact(self):
         p=support.policy()
         with self.assertRaises(Refusal):replace(p,sha256="0"*64).value()
     def test_policy_rejects_unknown_keys_and_duplicate_json(self):
         with self.assertRaises(Refusal):support.policy(extra=True).value()
-        with self.assertRaises(Refusal):contracts.parse_policy(b'{"x":1,"x":2}')
+        raw=support.policy().document;contracts.parse_policy(raw)
+        with self.assertRaisesRegex(Refusal,'duplicate_key'):contracts.parse_policy(raw[:-1]+b',"candidate_controls":"inert"}')
         for changes in ({'history_scope_sha256':None},{'prior_history_sha256':'missing'}):
             with self.assertRaises(Refusal):support.policy(**changes).value()
     def test_supplied_assets_need_exact_bytes(self):

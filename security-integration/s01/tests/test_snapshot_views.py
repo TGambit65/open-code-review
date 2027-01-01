@@ -179,11 +179,21 @@ class SnapshotViewsTests(unittest.TestCase):
         with self.assertRaises(Refusal):
             build_snapshot(self.fixture.selection(inventory_complete=False), self.fixture.context, self.fixture.policy)
         with self.assertRaises(Refusal): self.fixture.snapshot(self.fixture.entries[:1] * 2)
+        for field, malformed, code in (("change_kind", [], "invalid_identity"), ("surfaces", [{}], "invalid_surface")):
+            entries = copy.deepcopy(self.fixture.entries[:1]); entries[0][field] = malformed
+            with self.subTest(field=field), self.assertRaises(Refusal) as refused: self.fixture.snapshot(entries)
+            self.assertEqual(refused.exception.code, code)
 
     def test_stale_release_and_unsafe_encoding(self):
         snapshot = self.fixture.snapshot()
         ref = self.fixture.write_ref({"schema_version": "1.0", "kind": "approved-line-release", "snapshot_id": "0" * 64, "entries": []})
         with self.assertRaises(Refusal): materialize_views(snapshot, self.fixture.context, ref)
+        for malformed in ([], {}):
+            ref = self.fixture.write_ref({"schema_version": "1.0", "kind": "approved-line-release", "snapshot_id": snapshot.snapshot_id,
+                                          "entries": [{"opaque_id": malformed, "original_sha256": "0" * 64, "ranges": []}]})
+            with self.subTest(malformed=malformed), self.assertRaises(Refusal) as refused:
+                materialize_views(snapshot, self.fixture.context, ref)
+            self.assertEqual(refused.exception.code, "invalid_release")
         raw = b"\xff\x00SYNTHETIC_SECRET_ONLY_BINARY"
         (self.fixture.inputs / "binary").write_bytes(raw)
         entry = copy.deepcopy(self.fixture.entries[0]); entry.update(source="binary", bytes=len(raw), sha256=digest(raw), required_ranges=[[1, 1]])

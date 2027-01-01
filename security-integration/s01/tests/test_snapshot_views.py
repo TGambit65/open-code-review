@@ -120,6 +120,14 @@ class SnapshotViewsTests(unittest.TestCase):
         self.fixture = Fixture()
         self.addCleanup(self.fixture.close)
 
+    def test_lone_surrogates_are_refused(self):
+        for field in ("source", "path", "reason"):
+            for selected in (True, False):
+                entry = dict(self.fixture.entries[0], selected=selected, **{field: "bad\ud800.txt"})
+                with self.subTest(field=field, selected=selected), self.assertRaises(Refusal) as refused:
+                    self.fixture.snapshot([entry])
+                self.assertEqual(refused.exception.code, "invalid_text")
+
     def test_all_surfaces_receive_only_released_safe_lines(self):
         snapshot = self.fixture.snapshot()
         views = self.fixture.views(snapshot)

@@ -68,13 +68,14 @@ def target_security_acceptance(result, policy, context, resolution_refs, excepti
     for ref in resolution_refs:
         document = resolve_document(ref, context, "finding-resolution")
         fields(document, ("schema_version", "kind", "finding_id", "snapshot_id", "policy_sha256", "evidence_sha256", "actor", "at", "state"))
-        if document["finding_id"] in resolutions or document["snapshot_id"] != snapshot_id or document["policy_sha256"] != policy.sha256:
+        finding_id = text(document["finding_id"], 128)
+        if finding_id in resolutions or document["snapshot_id"] != snapshot_id or document["policy_sha256"] != policy.sha256:
             raise Refusal("stale_resolution")
         if document["state"] != "resolved" or utc(document["at"]) > now:
             raise Refusal("unresolved_finding")
         sha(document["evidence_sha256"])
         text(document["actor"])
-        resolutions[document["finding_id"]] = ref.sha256
+        resolutions[finding_id] = ref.sha256
     approved = policy.data["acceptance"]["authorized_exceptions"]
     for ref in exception_refs:
         if ref.sha256 not in approved:
@@ -82,7 +83,8 @@ def target_security_acceptance(result, policy, context, resolution_refs, excepti
         document = resolve_document(ref, context, "finding-exception")
         fields(document, ("schema_version", "kind", "finding_id", "snapshot_id", "policy_sha256", "actor", "reason",
                           "issued_at", "expires_at", "scope", "waives_controls"))
-        if document["finding_id"] in exceptions or document["snapshot_id"] != snapshot_id or document["policy_sha256"] != policy.sha256:
+        finding_id = text(document["finding_id"], 128)
+        if finding_id in exceptions or document["snapshot_id"] != snapshot_id or document["policy_sha256"] != policy.sha256:
             raise Refusal("stale_exception")
         if not utc(document["issued_at"]) <= now < utc(document["expires_at"]):
             raise Refusal("expired_exception")
@@ -90,7 +92,7 @@ def target_security_acceptance(result, policy, context, resolution_refs, excepti
             raise Refusal("control_waiver_forbidden")
         text(document["actor"])
         text(document["reason"], 1024)
-        exceptions[document["finding_id"]] = ref.sha256
+        exceptions[finding_id] = ref.sha256
     for finding in result.get("findings", []):
         if finding["severity"] in ("Critical", "High", "Medium") and finding["id"] not in resolutions and finding["id"] not in exceptions:
             blockers.append("unresolved_required_finding")

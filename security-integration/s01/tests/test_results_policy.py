@@ -3,6 +3,7 @@
 """Failure and authority fixtures; no scanner or provider invocation."""
 
 import copy
+from dataclasses import replace
 from datetime import datetime, timezone
 import unittest
 
@@ -160,6 +161,39 @@ class ResultsPolicyTests(unittest.TestCase):
         with self.assertRaises(Refusal): execution_authority(ref, self.fixture.context, self.fixture.policy, expected, self.now)
         with self.assertRaises(Refusal):
             target_security_acceptance(self.result, self.fixture.policy, self.fixture.context, [], [ref], self.now)
+
+    def policy_allowing(self, exception):
+        data = {**self.fixture.policy.data, "acceptance": {"authorized_exceptions": [exception.sha256]}}
+        return replace(self.fixture.policy, raw=canonical(data))
+
+    def test_malformed_finding_ids_refuse(self):
+        common = {"schema_version": "1.0", "snapshot_id": self.snapshot.snapshot_id,
+                  "policy_sha256": self.fixture.policy.sha256, "actor": "synthetic-reviewer"}
+        for finding_id in ([], {}, None, 7, "", "x" * 129, "\ud800"):
+            resolution = self.fixture.write_ref({**common, "kind": "finding-resolution", "finding_id": finding_id,
+                                                 "evidence_sha256": "a" * 64, "at": "2026-11-01T00:00:00Z", "state": "resolved"})
+            exception = self.fixture.write_ref({**common, "kind": "finding-exception", "finding_id": finding_id,
+                                                "reason": "synthetic", "issued_at": "2026-10-31T00:00:00Z",
+                                                "expires_at": "2026-11-02T00:00:00Z", "scope": "finding_only", "waives_controls": False})
+            policy = self.policy_allowing(exception)
+            for resolutions, exceptions in (([resolution], []), ([], [exception])):
+                with self.subTest(finding_id=finding_id, exception=bool(exceptions)), self.assertRaises(Refusal) as refused:
+                    target_security_acceptance(self.result, policy, self.fixture.context, resolutions, exceptions, self.now)
+                self.assertEqual(refused.exception.code, "invalid_text")
+
+    def test_valid_finding_evidence_is_recorded(self):
+        common = {"schema_version": "1.0", "finding_id": "synthetic-finding", "snapshot_id": self.snapshot.snapshot_id,
+                  "policy_sha256": self.fixture.policy.sha256, "actor": "synthetic-reviewer"}
+        resolution = self.fixture.write_ref({**common, "kind": "finding-resolution", "evidence_sha256": "a" * 64,
+                                             "at": "2026-11-01T00:00:00Z", "state": "resolved"})
+        exception = self.fixture.write_ref({**common, "kind": "finding-exception", "reason": "synthetic",
+                                            "issued_at": "2026-10-31T00:00:00Z", "expires_at": "2026-11-02T00:00:00Z",
+                                            "scope": "finding_only", "waives_controls": False})
+        policy = self.policy_allowing(exception)
+        decision = target_security_acceptance(self.result, policy, self.fixture.context, [resolution], [exception], self.now)
+        self.assertEqual(decision["resolution_refs"], {"synthetic-finding": resolution.sha256})
+        self.assertEqual(decision["exception_refs"], {"synthetic-finding": exception.sha256})
+        self.assertEqual(decision["target_security_acceptance"], "NOT_ASSESSED")
 
     def test_required_findings_need_external_evidence(self):
         for severity in ("Critical", "High", "Medium"):

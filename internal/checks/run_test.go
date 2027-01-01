@@ -291,6 +291,127 @@ func TestBefore(t *testing.T) {
 	}
 }
 
+func TestRunFollowsMovesPastTheRenameLimit(t *testing.T) {
+	r := newRepo(t)
+	r.write(Dir+"/header/check.json", textCheck)
+	body := strings.Repeat("a line that stays\n", 20)
+	r.write("old/a.go", "first\n"+body)
+	r.write("old/b.go", "second\n"+strings.ReplaceAll(body, "stays", "remains"))
+	r.commit()
+	r.publish()
+	r.git("config", "diff.renameLimit", "1")
+	r.git("mv", "old/a.go", "new_a.go")
+	r.git("mv", "old/b.go", "new_b.go")
+	r.write("new_a.go", "edited\n"+body)
+	r.write("new_b.go", "edited\n"+strings.ReplaceAll(body, "stays", "remains"))
+	r.commit()
+
+	report := run(t.Context(), Options{RepoDir: r.dir, From: "origin/main", To: "HEAD"}, markScanner{})
+	wantPlaces(t, report)
+	if report.Status != StatusClean || report.Checks[0].Older != 2 {
+		t.Errorf("status %s, checks %+v, want clean with 2 older", report.Status, report.Checks)
+	}
+}
+
+func TestRunIsIncompleteWhenAVersionCannotBeRead(t *testing.T) {
+	for _, version := range []string{"HEAD", "HEAD~1"} {
+		t.Run(version, func(t *testing.T) {
+			r := newRepo(t)
+			r.write(Dir+"/header/check.json", textCheck)
+			r.write("a.go", "before\n")
+			r.commit()
+			r.publish()
+			r.write("a.go", "after\n")
+			r.commit()
+			blob := r.git("rev-parse", version+":a.go")
+			if err := os.Remove(filepath.Join(r.dir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+				t.Fatal(err)
+			}
+
+			report := run(t.Context(), Options{RepoDir: r.dir, Commit: "HEAD"}, markScanner{})
+			wantPlaces(t, report)
+			if report.Status != StatusIncomplete || len(report.Checks) != 1 || len(report.Checks[0].Errors) == 0 {
+				t.Errorf("report = %+v", report)
+			}
+		})
+	}
+}
+
+// interruptedScanner is canceled during its second scan, the one of the old versions.
+type interruptedScanner struct {
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (s *interruptedScanner) scan(ctx context.Context, rule []byte, files []file) (map[string][]span, error) {
+	if s.calls++; s.calls == 2 {
+		s.cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return markScanner{}.scan(ctx, rule, files)
+}
+
+func TestRunIsIncompleteWhenInterruptedDuringTheOldScan(t *testing.T) {
+	r := newRepo(t)
+	r.write(Dir+"/mark/check.json", patternCheck)
+	r.write(Dir+"/mark/rule.yaml", "rules: []")
+	r.write("a.go", "BUG\na\nb\n")
+	r.commit()
+	r.publish()
+	r.write("a.go", "BUG\na\nc\n")
+	r.commit()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	report := run(ctx, Options{RepoDir: r.dir, From: "origin/main", To: "HEAD"}, &interruptedScanner{cancel: cancel})
+	wantPlaces(t, report)
+	if report.Status != StatusIncomplete || len(report.Checks) != 1 || len(report.Checks[0].Errors) == 0 {
+		t.Errorf("report = %+v", report)
+	}
+}
+
+func TestRunComparesAMergeWithItsFirstParent(t *testing.T) {
+	r := newRepo(t)
+	r.write(Dir+"/header/check.json", textCheck)
+	r.commit()
+	r.publish()
+	r.git("checkout", "-q", "-b", "feature")
+	r.write("from_feature.go", "x\n")
+	r.commit()
+	r.git("checkout", "-q", "main")
+	r.write("from_main.go", "x\n")
+	r.commit()
+	r.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
+
+	report := run(t.Context(), Options{RepoDir: r.dir, Commit: "HEAD"}, markScanner{})
+	wantPlaces(t, report, "header from_feature.go")
+}
+
+func TestRunHandlesChangesOfFileType(t *testing.T) {
+	r := newRepo(t)
+	r.write(Dir+"/header/check.json", textCheck)
+	r.write("deleted.go", "x\n")
+	if err := os.Symlink("nowhere", filepath.Join(r.dir, "was_link.go")); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	base := r.commit()
+	r.publish()
+	r.git("rm", "-q", "deleted.go", "was_link.go")
+	r.write("was_link.go", "x\n")
+	r.write(".gitmodules", "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n")
+	r.git("add", "-A")
+	r.git("update-index", "--add", "--cacheinfo", "160000,"+base+",sub")
+	r.git("commit", "-q", "-m", "change")
+
+	report := run(t.Context(), Options{RepoDir: r.dir, Commit: "HEAD"}, markScanner{})
+	wantPlaces(t, report, "header was_link.go")
+	if !slices.Equal(report.SkippedLinks, []string{"sub"}) {
+		t.Errorf("links = %q, want only the submodule", report.SkippedLinks)
+	}
+}
+
 func TestRunStatuses(t *testing.T) {
 	r := newRepo(t)
 	r.write("a.txt", "x\n")
@@ -385,5 +506,19 @@ func TestExamples(t *testing.T) {
 				t.Errorf("failures = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestSampleChecks proves the shipped checks that need no scanner.
+func TestSampleChecks(t *testing.T) {
+	checks, err := LoadDir(filepath.Join("..", "..", filepath.FromSlash(Dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks = slices.DeleteFunc(checks, func(check Check) bool { return check.Kind == KindPattern })
+	for _, result := range test(t.Context(), checks, markScanner{}) {
+		if len(result.Failures) > 0 {
+			t.Errorf("%s: %q", result.ID, result.Failures)
+		}
 	}
 }

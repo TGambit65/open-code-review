@@ -1,0 +1,43 @@
+# Written from https://react.dev/reference/react/useRef
+rules:
+  - id: react-ref-write-during-render
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: This ref is changed while the component renders. Change it in an effect or an event handler.
+    patterns:
+      - pattern: $REF.current = $VALUE
+      - pattern-either:
+          - pattern-inside: |
+              function $COMPONENT(...) { ... const $REF = $INIT; ... }
+          - pattern-inside: |
+              (...) => { ... const $REF = $INIT; ... }
+      - metavariable-regex:
+          metavariable: $INIT
+          regex: ^(React\.)?useRef\s*[<(]
+      # Initializing a ref once behind an empty check is allowed.
+      - pattern-not-inside: if ($REF.current === null) { ... }
+      - pattern-not-inside: if ($REF.current == null) { ... }
+      - pattern-not-inside: if (null === $REF.current) { ... }
+      - pattern-not-inside: if ($REF.current === undefined) { ... }
+      - pattern-not-inside: if (null == $REF.current) { ... }
+      - pattern-not-inside: if ($REF.current == undefined) { ... }
+      - pattern-not-inside: if (undefined === $REF.current) { ... }
+      - pattern-not-inside: if (undefined == $REF.current) { ... }
+      - pattern-not-inside: if (!$REF.current) { ... }
+      # Code in a nested function runs after rendering.
+      - pattern-not-inside: |
+          const $REF = $INIT;
+          ...
+          function $NESTED(...) { ... $REF.current = $VALUE; ... }
+      - pattern-not-inside: |
+          const $REF = $INIT;
+          ...
+          <... (...) => { ... $REF.current = $VALUE; ... } ...>;
+      - pattern-not-inside: |
+          const $REF = $INIT;
+          ...
+          const $NESTED = <... { $METHOD(...) { ... $REF.current = $VALUE; ... } } ...>;
+      - pattern-not-inside: |
+          const $REF = $INIT;
+          ...
+          return <... { $METHOD(...) { ... $REF.current = $VALUE; ... } } ...>;

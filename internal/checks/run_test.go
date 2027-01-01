@@ -155,6 +155,28 @@ func TestRunSeparatesNewFromOlder(t *testing.T) {
 	}
 }
 
+func TestRunReportsEachRequiredTextOnItsOwn(t *testing.T) {
+	r := newRepo(t)
+	r.write(Dir+"/header/check.json", `{"kind":"required_text","message":"m","paths":["**/*.go"],"required":["LICENSE","OWNER"]}`)
+	r.write("loses_second.go", "LICENSE\na\nb\n")
+	r.write("still_lacks_one.go", "LICENSE\na\nb\n")
+	r.write("gains_one.go", "a\nb\n")
+	r.write("swaps.go", "LICENSE\na\nb\n")
+	r.commit()
+	r.publish()
+	r.write("loses_second.go", "a\nb\n")
+	r.write("still_lacks_one.go", "LICENSE\na\nc\n")
+	r.write("gains_one.go", "OWNER\na\nb\n")
+	r.write("swaps.go", "OWNER\na\nb\n")
+	r.commit()
+
+	report := run(t.Context(), Options{RepoDir: r.dir, From: "origin/main", To: "HEAD"}, markScanner{})
+	wantPlaces(t, report, "header loses_second.go", "header swaps.go")
+	if report.Checks[0].Older != 2 {
+		t.Errorf("older %d, want 2", report.Checks[0].Older)
+	}
+}
+
 func TestRunCannotBeWeakenedByTheChange(t *testing.T) {
 	r := newRepo(t)
 	r.writeChecks()
@@ -329,7 +351,7 @@ func TestLoadDir(t *testing.T) {
 
 func TestExamples(t *testing.T) {
 	check := func(catch, ignore map[string]string) []Check {
-		files := []file{{"a/check.json", []byte(patternCheck)}, {"a/rule.yaml", []byte("r")}}
+		files := []file{{"a/check.json", []byte(patternCheck)}, {"a/rule.yaml", []byte("rules: []")}}
 		for name, content := range catch {
 			files = append(files, file{"a/testdata/catch/" + name, []byte(content)})
 		}

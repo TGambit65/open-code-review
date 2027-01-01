@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -221,7 +222,7 @@ func findMatches(ctx context.Context, check *Check, files []file, scan scanner) 
 	}
 	matches := map[string][]span{}
 	for _, f := range files {
-		if check.lacksRequiredText(f.content) {
+		if len(check.missingText(f.content)) > 0 {
 			matches[f.path] = []span{{}}
 		}
 	}
@@ -265,7 +266,11 @@ func newMatches(ctx context.Context, repo gitRepo, check *Check, c change, match
 		return matches, nil
 	}
 	if check.Kind == KindRequiredText {
-		return nil, nil
+		lost, err := losesText(ctx, repo, check, c)
+		if err != nil || !lost {
+			return nil, err
+		}
+		return matches, nil
 	}
 	hunks, err := repo.hunks(ctx, c.oldBlob, c.blob)
 	if err != nil {
@@ -283,6 +288,23 @@ func newMatches(ctx context.Context, repo gitRepo, check *Check, c change, match
 		earlier = slices.Delete(earlier, at, at+1)
 	}
 	return fresh, nil
+}
+
+// losesText reports whether the change removed a required expression that the
+// old version still had, even if the old version already lacked another one.
+func losesText(ctx context.Context, repo gitRepo, check *Check, c change) (bool, error) {
+	old, err := repo.blob(ctx, c.oldBlob)
+	if err != nil {
+		return false, err
+	}
+	content, err := repo.blob(ctx, c.blob)
+	if err != nil {
+		return false, err
+	}
+	before := check.missingText(old)
+	return slices.ContainsFunc(check.missingText(content), func(expression *regexp.Regexp) bool {
+		return !slices.Contains(before, expression)
+	}), nil
 }
 
 // TestResult is the outcome of one check's own examples.

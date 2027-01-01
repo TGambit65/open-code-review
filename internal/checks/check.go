@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"go.yaml.in/yaml/v4"
 )
 
 // Dir is where a repository keeps its checks, one directory per check.
@@ -159,6 +160,9 @@ func (c *Check) validate() error {
 		if len(c.Required) > 0 || c.WithinLines != 0 {
 			return fmt.Errorf("required and within_lines do not apply to a %s check", KindPattern)
 		}
+		if err := validateRule(c.rule); err != nil {
+			return fmt.Errorf("%s: %w", ruleFile, err)
+		}
 	case KindRequiredText:
 		if c.rule != nil {
 			return fmt.Errorf("%s does not apply to a %s check", ruleFile, KindRequiredText)
@@ -182,14 +186,31 @@ func (c *Check) validate() error {
 	return nil
 }
 
+// validateRule refuses Opengrep's own path filters. The scanner sees numbered
+// copies of the files, so a filter would be compared with the wrong paths.
+func validateRule(rule []byte) error {
+	var parsed struct {
+		Rules []map[string]any `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(rule, &parsed); err != nil {
+		return err
+	}
+	for _, r := range parsed.Rules {
+		if _, ok := r["paths"]; ok {
+			return fmt.Errorf("rule %q uses paths: set paths and exclude in %s instead", r["id"], definitionFile)
+		}
+	}
+	return nil
+}
+
 func (c *Check) covers(name string) bool {
 	matches := func(pattern string) bool { return doublestar.MatchUnvalidated(pattern, path.Clean(name)) }
 	return slices.ContainsFunc(c.Paths, matches) && !slices.ContainsFunc(c.Exclude, matches)
 }
 
-// lacksRequiredText reports whether any required expression is missing from the
-// part of content the check looks at.
-func (c *Check) lacksRequiredText(content []byte) bool {
+// missingText returns the required expressions that are missing from the part of
+// content the check looks at.
+func (c *Check) missingText(content []byte) []*regexp.Regexp {
 	head := content
 	if c.WithinLines > 0 {
 		end := 0
@@ -203,5 +224,11 @@ func (c *Check) lacksRequiredText(content []byte) bool {
 		}
 		head = content[:end]
 	}
-	return slices.ContainsFunc(c.required, func(expression *regexp.Regexp) bool { return !expression.Match(head) })
+	var missing []*regexp.Regexp
+	for _, expression := range c.required {
+		if !expression.Match(head) {
+			missing = append(missing, expression)
+		}
+	}
+	return missing
 }

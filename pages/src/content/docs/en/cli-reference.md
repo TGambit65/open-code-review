@@ -255,7 +255,7 @@ Each check is a directory in `.opencodereview/checks/<name>/`:
 | File | Purpose |
 |---|---|
 | `check.json` | `kind`, `message`, `paths`, and an optional `exclude` list |
-| `rule.yaml` | The Opengrep rule, for `"kind": "pattern"` |
+| `rule.yaml` | The Opengrep rule, for `"kind": "pattern"`. It can't use Opengrep's own `paths`; set `paths` and `exclude` in `check.json` |
 | `testdata/catch/`, `testdata/ignore/` | Examples the check must flag, and ones it must not |
 
 A `"kind": "required_text"` check has no `rule.yaml`. Instead, `check.json` lists regular expressions in `required`, and `within_lines` can limit the search to the top of the file. `ocr checks test` proves every check against its examples.

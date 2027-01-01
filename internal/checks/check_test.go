@@ -31,6 +31,8 @@ func TestParseChecksRejectsMalformedChecks(t *testing.T) {
 		{"unknown kind", map[string]string{"a/check.json": `{"kind":"x","message":"m","paths":["*"]}`}, "unknown kind"},
 		{"pattern without rule", map[string]string{"a/check.json": patternCheck}, "needs rule.yaml"},
 		{"pattern with text", map[string]string{"a/check.json": `{"kind":"pattern","message":"m","paths":["*"],"required":["x"]}`, "a/rule.yaml": "r"}, "do not apply"},
+		{"rule with its own paths", map[string]string{"a/check.json": patternCheck, "a/rule.yaml": "rules:\n  - id: scoped\n    paths:\n      include: [\"src/**\"]\n"}, `rule "scoped" uses paths`},
+		{"rule that is not YAML", map[string]string{"a/check.json": patternCheck, "a/rule.yaml": "rules: ["}, "rule.yaml:"},
 		{"text with rule", map[string]string{"a/check.json": textCheck, "a/rule.yaml": "r"}, "does not apply"},
 		{"text without required", map[string]string{"a/check.json": `{"kind":"required_text","message":"m","paths":["*"]}`}, "required is empty"},
 		{"negative lines", map[string]string{"a/check.json": `{"kind":"required_text","message":"m","paths":["*"],"required":["x"],"within_lines":-1}`}, "negative"},
@@ -64,11 +66,11 @@ func parseOne(t *testing.T, definition, rule string) Check {
 }
 
 func TestVersionFollowsTheDefinition(t *testing.T) {
-	first := parseOne(t, patternCheck, "one").Version
-	if again := parseOne(t, patternCheck, "one").Version; again != first {
+	first := parseOne(t, patternCheck, "rules: [] # one").Version
+	if again := parseOne(t, patternCheck, "rules: [] # one").Version; again != first {
 		t.Errorf("version changed without an edit: %s, %s", first, again)
 	}
-	if edited := parseOne(t, patternCheck, "two").Version; edited == first {
+	if edited := parseOne(t, patternCheck, "rules: [] # two").Version; edited == first {
 		t.Error("version did not change with the rule")
 	}
 }
@@ -82,7 +84,7 @@ func TestCovers(t *testing.T) {
 	}
 }
 
-func TestLacksRequiredTextOnlyReadsTheFirstLines(t *testing.T) {
+func TestMissingTextOnlyReadsTheFirstLines(t *testing.T) {
 	check := parseOne(t, textCheck, "")
 	for content, want := range map[string]bool{
 		"":                       true,
@@ -90,12 +92,12 @@ func TestLacksRequiredTextOnlyReadsTheFirstLines(t *testing.T) {
 		"#!/bin/sh\r\nLICENSE\n": false,
 		"a\nb\nLICENSE\n":        true,
 	} {
-		if got := check.lacksRequiredText([]byte(content)); got != want {
-			t.Errorf("lacksRequiredText(%q) = %v, want %v", content, got, want)
+		if got := len(check.missingText([]byte(content))) > 0; got != want {
+			t.Errorf("missingText(%q) found something missing: %v, want %v", content, got, want)
 		}
 	}
 	check.WithinLines = 0
-	if check.lacksRequiredText([]byte("a\nb\nLICENSE\n")) {
+	if len(check.missingText([]byte("a\nb\nLICENSE\n"))) > 0 {
 		t.Error("without within_lines the whole file counts")
 	}
 }

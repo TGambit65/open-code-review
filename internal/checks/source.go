@@ -96,9 +96,10 @@ type change struct {
 func isFile(mode string) bool { return mode == modeRegular || mode == modeExecutable }
 
 // changes lists every changed path. It reads the tree objects, so neither the
-// working tree nor a .gitignore or .gitattributes in the change can hide a file.
+// working tree nor a .gitignore, .gitattributes or .gitmodules in the change can
+// hide a file. -l0 keeps diff.renameLimit from turning a large move into new files.
 func (r gitRepo) changes(ctx context.Context, base, head string) ([]change, error) {
-	out, err := r.output(ctx, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--find-renames", "--end-of-options", base, head)
+	out, err := r.output(ctx, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--find-renames", "-l0", "--ignore-submodules=none", "--end-of-options", base, head)
 	if err != nil {
 		return nil, err
 	}

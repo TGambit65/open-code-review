@@ -201,8 +201,17 @@ func runCheck(ctx context.Context, repo gitRepo, check *Check, changes []change,
 			suspects = append(suspects, byPath[f.path])
 		}
 	}
-	earlier := oldMatches(ctx, repo, check, suspects, scan)
+	earlier, unread := oldMatches(ctx, repo, check, suspects, scan)
+	if err := ctx.Err(); err != nil {
+		// An interrupted scan of the old versions would blame the change for old matches.
+		fail(err)
+		return result, nil
+	}
 	for _, c := range suspects {
+		if err := unread[c.oldPath]; err != nil {
+			fail(fmt.Errorf("%s: the version before the change: %w", c.path, err))
+			continue
+		}
 		fresh, err := newMatches(ctx, repo, check, c, matches[c.path], earlier[c.oldPath])
 		if err != nil {
 			fail(fmt.Errorf("%s: %w", c.path, err))
@@ -230,24 +239,29 @@ func findMatches(ctx context.Context, check *Check, files []file, scan scanner) 
 }
 
 // oldMatches runs the check on the version before the change. A version that
-// can't be read or scanned has no entry, so its file's matches all count as new.
-func oldMatches(ctx context.Context, repo gitRepo, check *Check, changes []change, scan scanner) map[string][]span {
+// can't be scanned, such as one with a syntax error, has no entry, so its file's
+// matches all count as new. One that git can't read is returned in unread.
+func oldMatches(ctx context.Context, repo gitRepo, check *Check, changes []change, scan scanner) (matches map[string][]span, unread map[string]error) {
 	var files []file
+	unread = map[string]error{}
 	seen := map[string]bool{}
 	for _, c := range changes {
 		if c.added || !isFile(c.oldMode) || !check.covers(c.oldPath) || seen[c.oldPath] {
 			continue
 		}
 		seen[c.oldPath] = true
-		if content, err := repo.blob(ctx, c.oldBlob); err == nil {
-			files = append(files, file{c.oldPath, content})
+		content, err := repo.blob(ctx, c.oldBlob)
+		if err != nil {
+			unread[c.oldPath] = err
+			continue
 		}
+		files = append(files, file{c.oldPath, content})
 	}
 	if len(files) == 0 {
-		return nil
+		return nil, unread
 	}
 	if matches, err := findMatches(ctx, check, files, scan); err == nil {
-		return matches
+		return matches, unread
 	}
 	readable := map[string][]span{}
 	for _, f := range files {
@@ -255,7 +269,7 @@ func oldMatches(ctx context.Context, repo gitRepo, check *Check, changes []chang
 			readable[f.path] = matches[f.path]
 		}
 	}
-	return readable
+	return readable, unread
 }
 
 // newMatches drops the matches that were there before the change: the old

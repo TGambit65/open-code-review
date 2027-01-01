@@ -117,6 +117,7 @@ def assess_review(packet, records, reviewer_context_id):
             text(value, 1024)
         if record["depth"] != "deep" or not set(chunk["required_topics"]) <= set(topics) or record["truncated"] or uncertainties:
             gaps.append({"chunk_id": chunk_id, "reason": "incomplete_semantic_review"})
+        accepted = set()
         for finding in sequence(record["findings"], 128):
             fields(finding, ("id", "severity", "confidence", "source_lines", "sink_lines", "preconditions", "reasoning", "disposition"))
             token(finding["id"])
@@ -148,6 +149,11 @@ def assess_review(packet, records, reviewer_context_id):
             for condition in conditions:
                 text(condition, 1024)
             text(finding["reasoning"], 8192)
+            # Identical findings share one observation identity downstream.
+            identity = canonical(finding)
+            if identity in accepted:
+                raise Refusal("duplicate_finding")
+            accepted.add(identity)
             findings.append(dict(finding, chunk_id=chunk_id, reviewer_context_id=reviewer_context_id))
     for chunk_id in expected.keys() - seen:
         gaps.append({"chunk_id": chunk_id, "reason": "missing_review"})

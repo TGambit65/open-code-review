@@ -104,6 +104,7 @@ def action_handoff(record,new_authorization_sha256=None):
     _validate_record(record)
     sha(record.target_sha256);sha(record.payload_sha256);choice(record.action,("publish","request_review","merge"))
     choice(record.outcome,OUTCOMES)
+    if new_authorization_sha256 is not None:sha(new_authorization_sha256)
     if record.outcome in ("uncertain","in_flight"):action="reconcile_exact_outcome"
     elif record.outcome=="succeeded":action="do_not_repeat"
     elif record.outcome in ("denied","cancelled","failed"):
@@ -111,7 +112,7 @@ def action_handoff(record,new_authorization_sha256=None):
         elif new_authorization_sha256 is None or new_authorization_sha256==record.last_evidence_sha256 or new_authorization_sha256 in record.used_authorizations:
             action="retain_exact_hold"
         else:
-            sha(new_authorization_sha256);action="root_consider_one_supported_retry"
+            action="root_consider_one_supported_retry"
     elif new_authorization_sha256 is not None and new_authorization_sha256 in record.used_authorizations:
         action="retain_exact_hold"
     else:action="root_consider_initial_action"

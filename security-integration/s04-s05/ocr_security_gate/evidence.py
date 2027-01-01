@@ -108,7 +108,7 @@ def independent_review(preview_raw,rules_raw,events,snapshot,views,adapter_polic
         transformation=parse_json(views.private_evidence, 8388608)
         if (transformation.get("snapshot_id")!=snapshot.snapshot_id or transformation.get("model_bundle_id")!=views.model.bundle_id
             or tuple(views.scanner_inputs)!=tuple((x.opaque_id,x.content) for x in snapshot.selected)
-            or {x.opaque_id for x in views.model.items}!={x.opaque_id for x in snapshot.selected}):
+            or {x.opaque_id for x in views.model.items}!={x.opaque_id for x in snapshot.entries}):
             raise Refusal("stale_review_transformation")
         view=review_projection(views.model,authority["projection_suffixes"])
         preview=ocr.parse_preview(preview_raw,view)

@@ -85,6 +85,13 @@ class ActionShapeTests(unittest.TestCase):
         done=w.record_outcome(started, 'succeeded', 'f'*64, authorization_sha256='e'*64)
         self.assertEqual(w.action_handoff(done)['action'], 'do_not_repeat')
 
+    def test_malformed_authorization_is_never_echoed(self):
+        initial = w.ActionRecord('a'*64, 'b'*64, 'publish')
+        for record in (initial, w.begin_attempt(initial, 'c'*64), self.record()):
+            with self.assertRaises(Refusal) as caught:
+                w.action_handoff(record, 'private-marker')
+            self.assertNotIn('private-marker', str(caught.exception))
+
     def test_capacity_never_discards_history(self):
         history=tuple(f'{i:064x}' for i in range(4096))
         full=replace(self.record(), attempts=4096, used_authorizations=history)

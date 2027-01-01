@@ -46,7 +46,7 @@ def project(decision,evidence,views,snapshot,excerpt_ranges=()):
     if (type(private) is not dict or decision["snapshot_id"]!=snapshot.snapshot_id or private.get("snapshot_id")!=snapshot.snapshot_id
         or private.get("model_bundle_id")!=bundle.bundle_id
         or tuple(views.scanner_inputs)!=tuple((item.opaque_id,item.content) for item in snapshot.selected)
-        or {item.opaque_id for item in bundle.items}!={item.opaque_id for item in snapshot.selected}):
+        or {item.opaque_id for item in bundle.items}!={item.opaque_id for item in snapshot.entries}):
         raise Refusal("report_transformation_mismatch")
     transformation_sha256=digest(views.private_evidence)
     if decision["model_bundle_id"] is None:

@@ -79,6 +79,19 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report.value()["decision"]["status"],"not-run")
         self.assertEqual(report.value()["excerpts"],[]);self.assertIsNone(report.value()['decision']['model_bundle_id'])
         with self.assertRaises(Refusal):reports.project(decision,(),views,snap,(("item-0000","primary",1,1),))
+    def test_excluded_entry_stays_a_gap_and_still_reports(self):
+        from ocr_security_gate import evidence
+        snap,views=support.with_excluded_entry(support.snapshot()[0])
+        value,pins=support.normalized(snap,views)
+        value['result']['completeness']=value['completeness']='incomplete'
+        item=evidence.scanner(canonical(value),'gitleaks',snap,views,pins,support.adapter_policy(snap))
+        self.assertEqual((item.value()['process_status'],item.value()['completeness']),('success','incomplete'))
+        for items in ((),(item,)):
+            result=entrypoint.assess(support.target(snap),support.policy(),items,snap,views,support.update(),None,support.NOW)
+            self.assertEqual(len(result.public_artifacts),3)
+            self.assertNotIn(b'excluded.bin',b''.join(raw for _,raw in result.public_artifacts))
+        self.assertIn(b'incomplete_gitleaks',result.private_decision)
+
     def test_each_successful_evidence_requires_exact_transformation_binding(self):
         from ocr_security_gate.evidence import Evidence
         snap,views,items,_=self.make()

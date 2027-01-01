@@ -69,7 +69,7 @@ class IngestionTests(unittest.TestCase):
         self.assertNotEqual(item.sha256,changed.sha256)
 
 class OCRCompositionTests(unittest.TestCase):
-    def fixture(self,excluded=False,missing_review=False,suffix='py',authority_changes=None,missing_suffixes=False,private_padding=0,materialized_files=0):
+    def fixture(self,excluded=False,missing_review=False,suffix='py',authority_changes=None,missing_suffixes=False,private_padding=0,materialized_files=0,excluded_entry=False):
         content={'py':b'print("public fixture")\n','txt':b'Fictional plain text.\n','md':b'# Fictional Markdown\n'}[suffix]
         if materialized_files:
             content=b'x\n'*4096
@@ -96,6 +96,8 @@ class OCRCompositionTests(unittest.TestCase):
             from ocr_security_adapters.data import bounded_json
             with self.assertRaisesRegex(Refusal,'document_structure_limit'):
                 bounded_json(views.private_evidence,8388608)
+        if excluded_entry:
+            snap,views=support.with_excluded_entry(snap)
         if private_padding:
             views=replace(views,private_evidence=views.private_evidence+b' '*private_padding)
         suffixes={item.opaque_id:suffix for item in views.model.items}
@@ -128,6 +130,10 @@ class OCRCompositionTests(unittest.TestCase):
         with patch('ocr_security_gate.contracts.read_ref',return_value=authority):
             return evidence.independent_review(preview_raw,rules_raw,events,snap,views,pol,inv,rule,[] if missing_review else records,
                         'fixture-writer','fixture-reviewer',TrustedRef('/fictional-rule-authority',digest(authority)))
+    def test_excluded_entry_is_incomplete_review_not_parser_error(self):
+        value=self.fixture(excluded_entry=True).value()
+        self.assertEqual((value['process_status'],value['completeness']),('success','incomplete'))
+
     def test_private_transformation_bound_matches_other_consumers(self):
         value=self.fixture(private_padding=1048576).value()
         self.assertEqual(value['process_status'],'success')

@@ -47,6 +47,26 @@ def views_for_snapshot(snap):
     return Views(tuple((entry.opaque_id,entry.content) for entry in snap.selected),bundle,
                  canonical({"snapshot_id":snap.snapshot_id,"model_bundle_id":bundle.bundle_id}))
 
+def with_excluded_entry(snap):
+    """Add one inventoried but unselected record, using the real S01 view builder."""
+    from dataclasses import replace
+    from unittest.mock import patch
+    from ocr_security.common import parse_json
+    from ocr_security.policy import TrustedRef
+    from ocr_security.views import materialize_views
+    manifest=parse_json(snap.manifest)
+    row={"path":"excluded.bin","source":None,"change_kind":"added","base_blob":None,"head_blob":"3"*40,
+         "side":"head","selected":False,"reason":"fixture","sha256":None,"bytes":1,"surfaces":["primary"],
+         "required_ranges":[]}
+    manifest["selection"]["entries"].append(row);raw=canonical(manifest)
+    entry=Entry(1,row["path"],None,"added",None,"3"*40,"head",(),("primary",),False,"fixture",None,None,0)
+    snap=replace(snap,snapshot_id=digest(raw),entries=snap.entries+(entry,),manifest=raw)
+    release={"snapshot_id":snap.snapshot_id,"schema_version":"1.0","kind":"approved-line-release",
+             "entries":[{"opaque_id":x.opaque_id,"original_sha256":x.sha256,"ranges":[[1,x.lines]]} for x in snap.selected]}
+    with patch("ocr_security.views.resolve_document",return_value=release):
+        views=materialize_views(snap,None,TrustedRef("/synthetic-line-release",digest(canonical(release))))
+    return snap,views
+
 def target(snap):
     return {"repository_id":snap.repository_id,"repository_name":snap.repository_name,"base_commit":snap.base_commit,
             "head_commit":snap.head_commit,"frozen_diff_sha256":snap.frozen_diff_sha256,"snapshot_id":snap.snapshot_id,

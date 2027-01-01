@@ -4,8 +4,9 @@ name: Security Integration
 # neither the Go toolchain nor its slower checks. Uses a GitHub-hosted runner so
 # forks without self-hosted runners get a result.
 #
-# security-integration/s01/tests is deliberately absent: those tests require an
-# external policy and adoption record that are not stored in the repository.
+# s01-offline runs the S01 library tests against stand-in policy fixtures, because
+# the adopted policy is kept outside the repository. A pass is a regression
+# signal, not S01 qualification evidence.
 
 on:
   push:
@@ -36,6 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {directory: security-integration/s01-offline, tests: .}
           - {directory: security-integration/s02-s03, tests: tests}
           - {directory: security-integration/s04-s05, tests: tests}
           - {directory: security-integration/s06-s07, tests: tests}

@@ -13,6 +13,7 @@ title: CLI Reference
 | [`ocr session`](#ocr-session) | Inspect, compare, export or delete reviews |
 | [`ocr viewer`](#ocr-viewer) | Session Viewer |
 | [`ocr rules`](#ocr-rules) | Review Rules |
+| [`ocr checks`](#ocr-checks) | Run coded checks without an LLM |
 | [`ocr config`](#ocr-config) | Model Configuration |
 | [`ocr auth`](#ocr-auth) | Sign in with ChatGPT preview |
 | [`ocr llm`](#ocr-llm) | List providers or test a connection |
@@ -234,6 +235,40 @@ Show which rule applies to a given file path and where it came from. [Review Rul
 ```text
 ocr rules check [--repo <path>] [--rule <path>] <file>
 ```
+
+## `ocr checks`
+
+Coded checks find one known mistake the same way every time, without an LLM. They only read the code; they never run it.
+
+```bash
+ocr checks run --from origin/main
+ocr checks run --commit abc123 --format json
+ocr checks test
+```
+
+`ocr checks run` takes `--from`, `--to` and `--commit` like `ocr review`, and reads every file from the commit being checked. It loads the checks from origin's default branch, so a change can't weaken the checks that judge it. That is your local copy of the branch, so fetch first; the output shows which commit was used. `--checks <dir>` loads them from a directory instead, and the result says they are not approved. Uncommitted changes are not supported.
+
+Only problems the change introduced are listed; files that already lacked the same text are counted as older. In a shallow clone, the oldest commit counts as adding every file. The result is `clean`, `findings`, `no_checks` or `incomplete`. Findings exit `0`. An incomplete run exits `1`: for example, when a check is malformed or the default branch is unknown. It is also incomplete when a check covers a file whose name suggests secrets, such as `.env.local.jsx`, because those files are not read. Links and submodules are not read either; the output lists them.
+
+Each check is a directory in `.opencodereview/checks/<name>/`:
+
+| File | Purpose |
+|---|---|
+| `check.json` | What to look for, and in which files |
+| `testdata/catch/`, `testdata/ignore/` | Examples the check must flag, and ones it must not |
+
+```json
+{
+  "kind": "required_text",
+  "message": "Source files need the SPDX license line.",
+  "paths": ["**/*.go"],
+  "exclude": ["**/vendor/**"],
+  "required": ["SPDX-License-Identifier: Apache-2\\.0"],
+  "within_lines": 20
+}
+```
+
+`required` lists regular expressions that every matching file must contain. `exclude` and `within_lines`, which limits the search to the top of the file, are optional. `ocr checks test` proves every check against its examples.
 
 ## `ocr config`
 

@@ -76,7 +76,8 @@ def integer(value, low=0, high=2**63 - 1):
 def text(value, maximum=256):
     if type(value) is not str or not 1 <= len(value) <= maximum:
         raise Refusal("invalid_text")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    # JSON escapes can spell lone surrogates, which no UTF-8 path or digest accepts.
+    if any(ord(ch) < 32 or ord(ch) == 127 or 0xD800 <= ord(ch) <= 0xDFFF for ch in value):
         raise Refusal("invalid_text")
     return value
 

@@ -1,0 +1,50 @@
+name: Security Integration
+
+# Kept out of ci.yml because these are Python standard-library tests and need
+# neither the Go toolchain nor its slower checks. Uses a GitHub-hosted runner so
+# forks without self-hosted runners get a result.
+#
+# security-integration/s01/tests is deliberately absent: those tests require an
+# external policy and adoption record that are not stored in the repository.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "security-integration/**"
+      - ".github/workflows/security-integration.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "security-integration/**"
+      - ".github/workflows/security-integration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    container:
+      image: python:3.13
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {directory: security-integration/s02-s03, tests: tests}
+          - {directory: security-integration/s04-s05, tests: tests}
+          - {directory: security-integration/s06-s07, tests: tests}
+          - {directory: security-integration/s07/private-handoff, tests: .}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run offline tests
+        working-directory: ${{ matrix.directory }}
+        run: python -I -B -m unittest discover -s "${{ matrix.tests }}" -p 'test_*.py'

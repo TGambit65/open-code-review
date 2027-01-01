@@ -5,6 +5,7 @@ package scan
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -80,6 +81,7 @@ func TestBudgetGate_StopsBeforeExceeding(t *testing.T) {
 	fake := &fakeBudgetClient{perCallTokens: perCall}
 
 	a := NewAgent(Args{
+		MainToolDefs:     []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
 		Template:         budgetTestTemplate(),
 		LLMClient:        fake,
 		CommentCollector: tool.NewCommentCollector(),
@@ -122,10 +124,102 @@ func TestBudgetGate_StopsBeforeExceeding(t *testing.T) {
 	}
 }
 
+func TestBudgetGate_SkipsEmptyFileBeforeLookAhead(t *testing.T) {
+	repo := initTestRepo(t)
+	item := model.ScanItem{Path: "main.go", Content: "package main\n", LineCount: 1}
+	// The empty file sorts first and would pass the gate with a zero estimate.
+	writeFile(t, repo, "empty.go", nil)
+	writeFile(t, repo, item.Path, []byte(item.Content))
+	gitCommit(t, repo, "init")
+
+	client := &fakeBudgetClient{perCallTokens: 10}
+	noPlan := func(model.ScanItem) bool { return false }
+	a := NewAgent(Args{
+		RepoDir:         repo,
+		Template:        budgetTestTemplate(),
+		LLMClient:       client,
+		MainToolDefs:    []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
+		MaxTokensBudget: estimateFile(nil, item, noPlan).TotalTokens - 1,
+		SkipPlan:        true,
+		SkipDedup:       true,
+		SkipSummary:     true,
+	})
+	if _, err := a.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if calls := atomic.LoadInt64(&client.calls); calls != 0 {
+		t.Errorf("model called %d time(s), want 0", calls)
+	}
+	if !a.BudgetExceeded() {
+		t.Error("expected the budget to stop dispatch before main.go")
+	}
+	warnings := a.Warnings()
+	if len(warnings) != 1 || warnings[0].Type != "token_budget_reached" || warnings[0].File != item.Path {
+		t.Errorf("warnings = %+v, want token_budget_reached for %s", warnings, item.Path)
+	}
+}
+
+func TestBudgetGate_PlanThreshold(t *testing.T) {
+	for _, testCase := range []struct {
+		name           string
+		lineCount      int
+		includePlan    bool
+		wantBudgetHit  bool
+		wantDispatched int64
+		wantCalls      int64
+	}{
+		{name: "small file fits main-only budget", lineCount: 199, wantDispatched: 1, wantCalls: 1},
+		{name: "boundary file needs plan budget", lineCount: 200, wantBudgetHit: true},
+		{name: "boundary file fits plan and main budget", lineCount: 200, includePlan: true, wantDispatched: 1, wantCalls: 2},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			scanTemplate, err := template.LoadScanDefault()
+			if err != nil {
+				t.Fatalf("LoadScanDefault: %v", err)
+			}
+			item := model.ScanItem{
+				Path:      "fixture.go",
+				Content:   "package fixture\n" + strings.Repeat("var _ = 1\n", testCase.lineCount-1),
+				LineCount: testCase.lineCount,
+			}
+			budget := estimateFile(nil, item, func(model.ScanItem) bool { return testCase.includePlan }).TotalTokens
+			client := &fakeBudgetClient{}
+			agent := NewAgent(Args{
+				MainToolDefs:    []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
+				Template:        *scanTemplate,
+				LLMClient:       client,
+				MaxConcurrency:  1,
+				MaxTokensBudget: budget,
+				Session:         session.New(t.TempDir(), "main", "test", session.SessionOptions{ReviewMode: session.ReviewModeFullScan}),
+			})
+			t.Cleanup(func() {
+				if err := agent.Session().Finalize(); err != nil {
+					t.Errorf("Finalize: %v", err)
+				}
+			})
+			agent.args.Tools.Freeze()
+			dispatched, budgetHit, checkpoints, err := agent.dispatchBatch(t.Context(), 0, []model.ScanItem{item})
+			if err != nil {
+				t.Fatalf("dispatchBatch: %v", err)
+			}
+			if dispatched != testCase.wantDispatched || int64(len(checkpoints)) != testCase.wantDispatched {
+				t.Errorf("dispatched=%d, checkpoints=%d, want both %d", dispatched, len(checkpoints), testCase.wantDispatched)
+			}
+			if budgetHit != testCase.wantBudgetHit || agent.BudgetExceeded() != testCase.wantBudgetHit {
+				t.Errorf("budgetHit=%v, BudgetExceeded=%v, want both %v", budgetHit, agent.BudgetExceeded(), testCase.wantBudgetHit)
+			}
+			if calls := atomic.LoadInt64(&client.calls); calls != testCase.wantCalls {
+				t.Errorf("LLM calls = %d, want %d", calls, testCase.wantCalls)
+			}
+		})
+	}
+}
+
 // TestBudgetGate_Unlimited verifies MaxTokensBudget=0 runs every file.
 func TestBudgetGate_Unlimited(t *testing.T) {
 	fake := &fakeBudgetClient{perCallTokens: 50_000}
 	a := NewAgent(Args{
+		MainToolDefs:     []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
 		Template:         budgetTestTemplate(),
 		LLMClient:        fake,
 		CommentCollector: tool.NewCommentCollector(),

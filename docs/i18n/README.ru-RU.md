@@ -21,6 +21,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@alibaba-group/open-code-review"><img alt="npm" src="https://img.shields.io/npm/v/@alibaba-group/open-code-review?style=flat-square" /></a>
   <a href="https://github.com/alibaba/open-code-review/actions/workflows/release.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/alibaba/open-code-review/release.yml?style=flat-square" /></a>
+  <a href="https://app.codecov.io/gh/alibaba/open-code-review"><img alt="Go test coverage" src="https://img.shields.io/codecov/c/github/alibaba/open-code-review/main?style=flat-square" /></a>
   <a href="https://github.com/alibaba/open-code-review/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/alibaba/open-code-review?style=flat-square" /></a>
   <a href="https://deepwiki.com/alibaba/open-code-review"><img alt="Ask DeepWiki" src="https://img.shields.io/badge/Ask-DeepWiki-blue?style=flat-square" /></a>
   <a href="https://www.bestpractices.dev/projects/13328"><img alt="OpenSSF Best Practices" src="https://img.shields.io/badge/OpenSSF-Gold-D4AF37?style=flat-square" /></a>
@@ -31,11 +32,12 @@
   <a href="#supported-platforms"><img alt="Linux" src="https://img.shields.io/badge/Linux-supported-blue.svg" /></a>
   <a href="#supported-agents"><img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-supported-blueviolet.svg" /></a>
   <a href="#supported-agents"><img alt="Codex" src="https://img.shields.io/badge/Codex-supported-blueviolet.svg" /></a>
+  <a href="#supported-agents"><img alt="Copilot CLI" src="https://img.shields.io/badge/Copilot_CLI-supported-blueviolet.svg" /></a>
   <a href="#supported-agents"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-supported-blueviolet.svg" /></a>
   <a href="#supported-agents"><img alt="Kimi Code" src="https://img.shields.io/badge/Kimi_Code-supported-blueviolet.svg" /></a>
 </p>
 <p align="center">
-  <a href="../../README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ja-JP.md">日本語</a> | <a href="README.ko-KR.md">한국어</a> | Русский
+  <a href="../../README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.ja-JP.md">日本語</a> | <a href="README.ko-KR.md">한국어</a> | Русский | <a href="README.tr-TR.md">Türkçe</a> | <a href="README.fr-FR.md">Français</a> | <a href="README.vi-VN.md">Tiếng Việt</a> | <a href="README.id-ID.md">Bahasa Indonesia</a> | <a href="README.pt-BR.md">Português (Brasil)</a>
 </p>
 
 ---
@@ -52,19 +54,21 @@ Open Code Review — это CLI-инструмент для код-ревью н
 
 ## Бенчмарк
 
-> По сравнению с агентами общего назначения (Claude Code), Open Code Review при той же базовой модели достигает значительно более высоких показателей **Precision** и **F1**, потребляя лишь **~1/9 токенов** и выполняя ревью быстрее. При этом показатель Recall ниже, чем у агентов общего назначения — это осознанный компромисс в пользу точности и минимального шума.
+> Мы постоянно совершенствуем Open Code Review, опираясь на результаты инструмента на тестовой выборке и реальные задачи по ревью кода, с которыми работают десятки тысяч разработчиков Alibaba. Мы стремимся сбалансировать качество ревью, расход токенов и время проверки, чтобы инструментом было удобно пользоваться каждый день в больших масштабах.
 
-Бенчмарк собран на основе реальных код-ревью и включает **50** популярных open-source-репозиториев, **200** реальных пул-реквестов и **10** языков программирования. Разметку из **1 505** дефектов перекрёстно проверили более 80 ведущих инженеров.
+Для оценки качества ревью кода мы используем [AACR-Bench](https://open-codereview.ai/benchmark). В набор данных входят реальные пул-реквесты из проектов с открытым исходным кодом на разных языках программирования. Он объединяет комментарии к коду, написанные разработчиками и сгенерированные разными моделями ИИ. Комментарии из обоих источников проходят очистку, а разметку дефектов перекрёстно проверяют опытные инженеры.
+
+В AACR-Bench v2.1 мы используем **Claude Sonnet 5.5** в качестве модели-судьи с промптом и параметрами, заданными в AACR-Bench по умолчанию. Подробности оценки для каждой версии см. в [таблице результатов](https://open-codereview.ai/benchmark).
 
 <a href="https://huggingface.co/datasets/Alibaba-Aone/aacr-bench"><img src="https://huggingface.co/favicon.ico" alt="Hugging Face" width="20" height="20" /> Открыть датасет AACR-Bench на Hugging Face</a>.
 
-| Метрика | Что измеряет | Почему важна |
-|---------|-------------|--------------|
-| **F1** | Гармоническое среднее precision и recall | Лучший единый показатель качества ревью |
-| **Precision** | Доля найденных проблем, являющихся реальными дефектами | Выше = меньше ложных срабатываний |
-| **Recall** | Доля реальных дефектов, которые были найдены | Выше = меньше пропущенных проблем |
-| **Avg Time** | Время выполнения одного ревью | Влияет на задержки в CI-пайплайне |
-| **Avg Token** | Суммарное потребление токенов за ревью | Прямо влияет на стоимость API |
+| Метрика       | Что измеряет                                           | Почему важна                            |
+| ------------- | ------------------------------------------------------ | --------------------------------------- |
+| **F1**        | Гармоническое среднее precision и recall               | Лучший единый показатель качества ревью |
+| **Precision** | Доля найденных проблем, являющихся реальными дефектами | Выше = меньше ложных срабатываний       |
+| **Recall**    | Доля реальных дефектов, которые были найдены           | Выше = меньше пропущенных проблем       |
+| **Avg Time**  | Время выполнения одного ревью                          | Влияет на задержки в CI-пайплайне       |
+| **Avg Token** | Суммарное потребление токенов за ревью                 | Прямо влияет на стоимость API           |
 
 ![Benchmark](../../imgs/benchmark-ru.png)
 
@@ -86,7 +90,7 @@ Open Code Review — это CLI-инструмент для код-ревью н
 
 **Детерминированная инженерия — жёсткие гарантии**
 
-Для тех шагов ревью, где *нельзя ошибаться*, корректность гарантирует инженерная логика, а не языковая модель:
+Для тех шагов ревью, где _нельзя ошибаться_, корректность гарантирует инженерная логика, а не языковая модель:
 
 - **Точный отбор файлов** — точно определяет, какие файлы нуждаются в ревью, а какие следует отфильтровать, гарантируя, что ни одно важное изменение не будет упущено.
 - **Группировка связанных файлов** — объединяет связанные файлы в одну единицу ревью (например, `message_en.properties` и `message_zh.properties`). Каждая группа обрабатывается отдельным субагентом в изолированном контексте. Подход «разделяй и властвуй» сохраняет стабильность при очень больших изменениях и позволяет выполнять ревью параллельно.
@@ -102,9 +106,41 @@ Open Code Review — это CLI-инструмент для код-ревью н
 
 ## Как использовать
 
+<a id="supported-platforms"></a>
+
 ### Предварительные требования
 
+- **Операционная система:** Windows, macOS или Linux.
 - **Git >= 2.41** — Open Code Review использует Git для генерации diff, поиска по коду и операций с репозиторием.
+
+<a id="supported-agents"></a>
+
+### Agent Skills
+
+Навыки работают в Claude Code, Codex, Copilot CLI, Cursor, Google Antigravity, Kimi Code и других агентах с поддержкой Agent Skills и выполнением локальных команд. Для обоих режимов нужны **Git >= 2.41** и **CLI `ocr`**; провайдер модели в OCR требуется только для нативного режима.
+
+#### 1. Установите навыки
+
+Выполните команду в проверяемом проекте и выберите нужные навыки и своего агента в установщике:
+
+```bash
+npx skills add alibaba/open-code-review
+```
+
+Если `ocr` отсутствует, навыки подскажут агенту установить его с учётом разрешений среды. Можно установить заранее: `npm install -g @alibaba-group/open-code-review`. Для плагинов и ручной установки см. [инструкции по агентам](../../plugins/open-code-review/README.md) или скопируйте нужные папки из [`skills/`](../../skills/) в каталог навыков своего агента.
+
+#### 2. Выберите режим ревью
+
+|                         | Нативный режим                                               | Режим делегирования                                                                        |
+| ----------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Навык                   | [`open-code-review`](../../skills/open-code-review/SKILL.md) | [`open-code-review-delegate`](../../skills/open-code-review-delegate/SKILL.md)             |
+| Кто проверяет?          | Специализированный агент и конвейер OCR                      | Текущий агент, следующий конвейеру ревью и защитным ограничениям OCR                       |
+| Модель и аутентификация | Собственные настройки провайдера OCR                         | Уже настроенные модель и аутентификация хост-агента                                        |
+| Когда выбрать           | Есть эндпоинт модели для OCR и нужен полный конвейер ревью   | Нет отдельного API-ключа или хочется использовать существующую подписку и настройки агента |
+
+**Нет отдельного ключа? Начните с делегирования.** Оно не требует настройки провайдера OCR, но аутентификация, лимиты и стоимость хост-агента сохраняются. Подписка на агента не становится автоматически API-учётными данными для нативного режима. При делегировании CLI и навык OCR вместе предоставляют конвейер ревью и защитные ограничения: отбор файлов, разрешение правил, требования к охвату и структурированному отчёту. Хост-агент выполняет анализ, привязку к строкам и отчёт в рамках этого процесса; полный нативный конвейер OCR при этом не запускается.
+
+Для нативного режима один раз выполните `ocr config provider` и `ocr config model`. Требования к аутентификации зависят от провайдера; см. [настройку](https://open-codereview.ai/docs/configuration).
 
 ### CLI
 
@@ -124,12 +160,15 @@ npm install -g @alibaba-group/open-code-review
 
 Перед запуском ревью необходимо настроить LLM, если только вы не используете [режим делегирования](https://open-codereview.ai/docs/delegate).
 
+- **Модель вызывает OCR:** `ocr review`, команда `/open-code-review:review` и навык `open-code-review` используют настройки провайдера в OCR, а не авторизацию по подписке Claude Code Team/Pro. Требования к аутентификации зависят от провайдера; см. [руководство по настройке](https://open-codereview.ai/docs/configuration).
+- **Модель вызывает хост-агент:** команда `/open-code-review:delegate-review` и навык `open-code-review-delegate` используют модель и способ аутентификации, настроенные в хост-агенте. Отдельная настройка LLM или учётных данных в OCR не требуется. См. [инструкции по установке для Claude Code](../../plugins/open-code-review/README.md#claude-code).
+
 ```bash
 ocr config provider          # Выбрать встроенного провайдера или добавить пользовательский
 ocr config model             # Выбрать модель для активного провайдера
 ```
 
-![Provider setup](../../imgs/providers.jpg)
+![Model providers](../../imgs/providers-ru.jpg)
 
 Интерактивный UI проведёт вас через выбор провайдера, ввод API-ключа и настройку модели, после чего автоматически проверит подключение.
 
@@ -142,6 +181,9 @@ cd your-project
 
 # Режим рабочей копии — ревью всех staged, unstaged и untracked изменений
 ocr review
+
+# Текущая ветка — ревью изменений с момента её отделения от main (--to по умолчанию HEAD)
+ocr review --from main
 
 # Диапазон веток — просматривает изменения feature-branch с момента её отделения от main (режим merge-base)
 ocr review --from main --to feature-branch
@@ -167,6 +209,8 @@ ocr delegate preview
 ocr delegate rule src/main.go src/handler.go
 ```
 
+`ocr session list` кеширует завершённые сеансы. Не все изменения приводят к сбросу кеша. Если изменить только середину большого файла журнала, сохранив идентификатор файла, его размер, временные метки и содержимое проверяемых участков в начале и конце, в списке может остаться устаревшая сводка. Удалите `.ocr-list-v1.cache` из каталога сеансов репозитория, чтобы при следующем выводе списка кеш был создан заново.
+
 ## Документация
 
 Полная документация доступна на **[open-codereview.ai/docs](https://open-codereview.ai/docs)**:
@@ -180,8 +224,11 @@ ocr delegate rule src/main.go src/handler.go
 - Интеграции с кодинг-агентами — выберите используемую платформу
   - [Claude Code](../../plugins/open-code-review/README.md#claude-code) — установка плагина со slash-командами для ревью
   - [Codex](../../plugins/open-code-review/README.md#codex) — установка плагина с вызываемыми навыками ревью
+  - [Copilot CLI](../../plugins/open-code-review/README.md#copilot-cli) — установка плагина с навыками ревью для нативного режима и режима делегирования
   - [Cursor](../../plugins/open-code-review/README.md#cursor) — установка плагина с переносимыми навыками ревью
+  - [Google Antigravity](../../pages/src/content/docs/ru/integrations/agent-skill.md#google-antigravity) — установка плагина для ревью в нативном режиме и режиме делегирования
   - [Kimi Code](../../plugins/open-code-review/README.md#kimi-code) — установка плагина со slash-командами и навыками ревью
+  - [MiniMax Code](../../plugins/open-code-review/README.md#minimax-code) — установка навыков ревью в MiniMax Code
   - [OpenCode](../../plugins/open-code-review/opencode/README.md) — установка нативных инструментов ревью и slash-команд
   - [QCA Forward](../../plugins/open-code-review/qca/README.md) — запуск режима делегирования с хост-моделью QCA и готовым к публикации шаблоном
   - [Агенты с поддержкой Skill](https://open-codereview.ai/docs/agent-skill) — установка переносимого навыка агента

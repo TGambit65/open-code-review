@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 alibaba/open-code-review Contributors
 
-import React, { Suspense, useCallback, useState, useEffect, useRef } from 'react';
-import ReactDOM from 'react-dom';
+import React, { Suspense, useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import { quickStartHref } from '../routes';
 import { useTranslation } from '../i18n';
 import { useResponsive } from '../hooks/useResponsive';
+import { useCopyToast } from '../hooks/useCopyToast';
+import CopyToast from './CopyToast';
 import ErrorBoundary from './ErrorBoundary';
+import brandIcon from '../assets/images/brandicon.svg';
 import npmIcon from '../assets/icons/npm.svg';
 import brewIcon from '../assets/icons/brew.svg';
 import appleIcon from '../assets/icons/apple.svg';
@@ -102,8 +105,9 @@ const terminalLines = [
     content: (
       <span>
         <span style={{ color: TC.brand }}>[ocr]</span>
-        <span style={{ color: TC.text }}> Plan completed for </span>
-        <span style={{ color: TC.path }}>internal/auth/login.go</span>
+        <span style={{ color: TC.success }}> ✔ </span>
+        <span style={{ color: TC.cmd }}>code_comment</span>
+        <span style={{ color: TC.dim }}> (1ms)</span>
       </span>
     ),
   },
@@ -144,13 +148,37 @@ const INSTALL_CHANNELS: InstallChannel[] = [
 
 const PRIMARY_CHANNELS = INSTALL_CHANNELS.filter((ch) => ch.primary);
 const SECONDARY_CHANNELS = INSTALL_CHANNELS.filter((ch) => !ch.primary);
+const AGENT_INSTALL_COMMAND = 'npx skills add alibaba/open-code-review';
+
+function installControlClass(highlighted: boolean) {
+  const base = 'inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-[7px] sm:px-[9px] py-1.5 text-[13px] leading-normal transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
+  return `${base} ${highlighted ? 'border-white/80 bg-white/10 font-semibold text-white' : 'border-transparent bg-transparent font-medium text-white/[0.45]'}`;
+}
+
+function InstallCommand({ command, onCopy }: { command: string; onCopy: (command: string) => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex min-h-9 w-full items-center gap-2 rounded-lg border border-white/[0.12] bg-black/75 pl-3.5 pr-1">
+      <code className="command-scroll min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-[Menlo,monospace] text-[13px] text-white/85">
+        {command}
+      </code>
+      <button
+        type="button"
+        aria-label={`${t('common.copy')}: ${command}`}
+        onClick={() => onCopy(command)}
+        className="grid h-8 w-8 shrink-0 place-items-center rounded opacity-70 hover:bg-white/10 hover:opacity-100 focus-visible:opacity-100"
+      >
+        <img src={copyIcon} alt="" width={16} height={16} />
+      </button>
+    </div>
+  );
+}
 
 const HeroSection: React.FC = () => {
   const { t } = useTranslation();
   const { isMobile, isTablet, isDesktop } = useResponsive();
   const twoCol = isDesktop;
-  const [toastVisible, setToastVisible] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
+  const { toast, handleCopy } = useCopyToast();
   const [showShaderBackground, setShowShaderBackground] = useState(false);
   const [activeChannelKey, setActiveChannelKey] = useState(INSTALL_CHANNELS[0].key);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -158,46 +186,6 @@ const HeroSection: React.FC = () => {
 
   const activeChannel = INSTALL_CHANNELS.find((ch) => ch.key === activeChannelKey) ?? INSTALL_CHANNELS[0];
   const activeIsSecondary = !activeChannel.primary;
-
-  const showToast = (message: string) => {
-    setToastMessage(message);
-    setToastVisible(true);
-  };
-
-  const fallbackCopy = (text: string) => {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const success = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    if (success) {
-      showToast(t('hero.copied'));
-    } else {
-      showToast(t('hero.copyFailed'));
-    }
-  };
-
-  const handleCopy = useCallback(async (text: string) => {
-    if (navigator.clipboard && window.isSecureContext) {
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast(t('hero.copied'));
-      } catch {
-        fallbackCopy(text);
-      }
-    } else {
-      fallbackCopy(text);
-    }
-  }, [t]);
-
-  useEffect(() => {
-    if (!toastVisible) return;
-    const timer = setTimeout(() => setToastVisible(false), 1200);
-    return () => clearTimeout(timer);
-  }, [toastVisible]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -367,7 +355,7 @@ const HeroSection: React.FC = () => {
 
           {/* Install channels — tab switcher */}
           <div style={{ width: '100%', maxWidth: 520 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 0, marginBottom: 8 }}>
+            <div className="relative mb-2 flex flex-wrap items-center gap-y-1.5">
               {PRIMARY_CHANNELS.map((ch) => {
                 const isActive = ch.key === activeChannelKey;
                 return (
@@ -375,54 +363,30 @@ const HeroSection: React.FC = () => {
                     key={ch.key}
                     type="button"
                     onClick={() => { setActiveChannelKey(ch.key); setMenuOpen(false); }}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '6px 9px',
-                      background: isActive ? 'rgba(255,255,255,0.1)' : 'transparent',
-                      border: 'none',
-                      borderBottom: isActive ? '2px solid rgba(255,255,255,0.8)' : '2px solid transparent',
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                    }}
+                    className={installControlClass(isActive)}
                   >
                     {ch.icons.map((icon, i) => (
                       <img key={i} src={icon} alt="" style={{ width: 14, height: 14, flexShrink: 0, opacity: isActive ? 1 : 0.5 }} />
                     ))}
-                    <span style={{ fontSize: 13, fontWeight: isActive ? 600 : 500, color: isActive ? '#fff' : 'rgba(255,255,255,0.45)' }}>
-                      {t(ch.labelKey)}
-                    </span>
+                    {t(ch.labelKey)}
                   </button>
                 );
               })}
 
               {/* Overflow channels live behind a "More" trigger so the row stops
                   growing each time a new channel is added. */}
-              <div ref={menuRef} style={{ position: 'relative' }}>
+              <div ref={menuRef} style={{ position: isMobile ? 'static' : 'relative' }}>
                 <button
                   type="button"
                   aria-expanded={menuOpen}
                   aria-controls="install-more-panel"
                   onClick={() => setMenuOpen((open) => !open)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '6px 9px',
-                    background: activeIsSecondary ? 'rgba(255,255,255,0.1)' : 'transparent',
-                    border: 'none',
-                    borderBottom: activeIsSecondary ? '2px solid rgba(255,255,255,0.8)' : '2px solid transparent',
-                    cursor: 'pointer',
-                    transition: 'all 0.2s',
-                  }}
+                  className={installControlClass(activeIsSecondary)}
                 >
                   {activeIsSecondary && (
                     <img src={activeChannel.icons[0]} alt="" style={{ width: 14, height: 14, flexShrink: 0, opacity: 1 }} />
                   )}
-                  <span style={{ fontSize: 13, fontWeight: activeIsSecondary ? 600 : 500, color: activeIsSecondary ? '#fff' : 'rgba(255,255,255,0.45)' }}>
-                    {activeIsSecondary ? t(activeChannel.labelKey) : t('hero.installMore')}
-                  </span>
+                  {activeIsSecondary ? t(activeChannel.labelKey) : t('hero.installMore')}
                   <img
                     src={chevronDownIcon}
                     alt=""
@@ -436,7 +400,7 @@ const HeroSection: React.FC = () => {
                     style={{
                       position: 'absolute',
                       top: '100%',
-                      left: 0,
+                      ...(isMobile ? { right: 0, maxWidth: '100%' } : { left: 0 }),
                       marginTop: 8,
                       background: 'rgba(26,26,26,0.92)',
                       backdropFilter: 'blur(12px)',
@@ -491,7 +455,7 @@ const HeroSection: React.FC = () => {
                         color: 'rgba(255,255,255,0.6)',
                         fontSize: 13,
                         textDecoration: 'none',
-                        whiteSpace: 'nowrap',
+                        whiteSpace: isMobile ? 'normal' : 'nowrap',
                       }}
                     >
                       <span>{t('hero.allInstallOptions')}</span>
@@ -500,94 +464,22 @@ const HeroSection: React.FC = () => {
                   </div>
                 )}
               </div>
+              <Link to={quickStartHref('cli')} className="ml-auto shrink-0 text-[13px] text-white/70 hover:text-white">
+                CLI <span aria-hidden="true">→</span>
+              </Link>
             </div>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                height: 36,
-                padding: '0 14px',
-                background: 'rgba(0,0,0,0.75)',
-                border: '1px solid rgba(255,255,255,0.12)',
-                borderRadius: 8,
-                width: '100%',
-              }}
-            >
-              <span
-                className="command-scroll"
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  fontSize: 13,
-                  fontFamily: 'Menlo, monospace',
-                  color: 'rgba(255,255,255,0.85)',
-                  whiteSpace: 'nowrap',
-                  overflowX: 'auto',
-                  overflowY: 'hidden',
-                }}
-              >
-                {activeChannel.cmd}
-              </span>
-              <img
-                src={copyIcon}
-                alt="Copy"
-                style={{ width: 16, height: 16, cursor: 'pointer', flexShrink: 0, opacity: 0.7 }}
-                onClick={() => handleCopy(activeChannel.cmd)}
-              />
-            </div>
+            <InstallCommand command={activeChannel.cmd} onCopy={handleCopy} />
           </div>
 
-          {/* Buttons */}
-          <div style={{ display: 'flex', gap: 12, marginTop: 4 }}>
-            <a
-              href="#quickstart"
-              style={{
-                height: 40,
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                gap: 6,
-                padding: '0 20px',
-                background: '#ffffff',
-                border: 'none',
-                borderRadius: 8,
-                color: '#111',
-                fontSize: 15,
-                fontWeight: 600,
-                textDecoration: 'none',
-                boxShadow: '0 2px 12px rgba(255,255,255,0.15)',
-                transition: 'transform 0.15s, box-shadow 0.15s',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.transform = 'scale(1.03)'; e.currentTarget.style.boxShadow = '0 4px 20px rgba(255,255,255,0.25)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.transform = 'scale(1)'; e.currentTarget.style.boxShadow = '0 2px 12px rgba(255,255,255,0.15)'; }}
-            >
-              {t('hero.quickStart')}
-            </a>
-            <Link
-              to="/docs"
-              style={{
-                height: 40,
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                padding: '0 20px',
-                background: 'rgba(255,255,255,0.06)',
-                borderRadius: 8,
-                color: 'rgba(255,255,255,0.9)',
-                fontSize: 15,
-                fontWeight: 500,
-                border: '1px solid rgba(255,255,255,0.18)',
-                textDecoration: 'none',
-                transition: 'background 0.15s, border-color 0.15s',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.12)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.3)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.18)'; }}
-            >
-              {t('hero.learnMore')}
-            </Link>
-          </div>
+          <section aria-labelledby="hero-connect-agent" className="w-full max-w-[520px]">
+            <h2 id="hero-connect-agent" className="mb-2 flex">
+              <Link to={quickStartHref('agent')} className={installControlClass(true)}>
+                <img src={brandIcon} alt="" className="h-3.5 w-3.5 shrink-0 object-cover object-left" />
+                {t('hero.connectAgent')}
+              </Link>
+            </h2>
+            <InstallCommand command={AGENT_INSTALL_COMMAND} onCopy={handleCopy} />
+          </section>
         </div>
 
         {/* Terminal */}
@@ -660,25 +552,7 @@ const HeroSection: React.FC = () => {
         </div>
       </div>
     </section>
-    {toastVisible && ReactDOM.createPortal(
-      <div style={{
-        position: 'fixed',
-        top: 88,
-        left: '50%',
-        transform: 'translateX(-50%)',
-        background: 'rgba(255,255,255,0.1)',
-        border: '1px solid rgba(255,255,255,0.2)',
-        color: 'rgba(255,255,255,0.85)',
-        padding: '5px 14px',
-        borderRadius: 6,
-        fontSize: 12,
-        zIndex: 9999,
-        backdropFilter: 'blur(8px)',
-      }}>
-        {toastMessage}
-      </div>,
-      document.body
-    )}
+    <CopyToast toast={toast} />
     </>
   );
 };

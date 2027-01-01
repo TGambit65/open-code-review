@@ -1,12 +1,58 @@
 ---
 title: Review Rules
-sidebar:
-  order: 7
 ---
 
-Rules tell OCR **what to focus on** when reviewing each file. They live
-in JSON files at three layers, plus an embedded system default that ships
-with the binary.
+Create `.opencodereview/rule.json` in the repository root. This example skips generated code and adds an API check to the built-in Go rules.
+
+```json
+{
+  "exclude": ["**/generated/**", "**/*.gen.go"],
+  "rules": [
+    {
+      "path": "src/api/**/*.go",
+      "rule": "Validate request parameters before processing an order.",
+      "merge_system_rule": true
+    }
+  ]
+}
+```
+
+The first matching `rules[].path` wins. By default its text replaces the built-in rule. Use `merge_system_rule: true` to keep both. A path rule sets what to check, not which files to select.
+
+## Inspecting which rule wins: `ocr rules check`
+
+```bash
+ocr rules check src/api/user.go
+```
+
+Preview the selected files and exclusions without calling a model:
+
+```bash
+ocr review --preview
+```
+
+## How files are filtered {#how-files-are-filtered}
+
+Use `exclude` to skip files. `include` is not an allowlist: it can add files normally skipped by extension or default path, but does not remove other files or override `exclude` or protected secret paths.
+
+```json
+{ "include": ["**/*.test.ts"] }
+```
+
+| Reason | Fix |
+|---|---|
+| **`binary`** | Nothing to do — binary files have no reviewable text. |
+| **`secret_exclude`** | Nothing to do — credential paths such as `.env`, `id_rsa`, and `.netrc` are never reviewable, even when included. |
+| **`user_exclude`** | Remove the pattern from your `exclude` list. |
+| **`unsupported_ext`** | Add the extension to your `include` list to bypass the allowlist gate. |
+| **`default_path`** | A default pattern matched, for example a test or generated file. Add its path to `include`. |
+| **`provider_directory`** | The diff provider skips directories such as `vendor/` and `node_modules/` at the repository root before `include` is evaluated. |
+| **`gitignore`** | Your repository's `.gitignore` matches the file, and an `include` rule cannot override it. Remove or narrow the pattern if the file should be reviewed. In commit and range reviews tracked files are matched too, so a file that was committed before the rule was added is still excluded. Workspace reviews do not apply `.gitignore` to tracked changes. |
+| **`deleted`** | Nothing to do — there's no new content to review. |
+| **`unchanged`** | If only the file name or mode changed, or the file was added empty, there are no changed lines to review. |
+| **`too_large`** | The diff alone exceeds 80% of `max_tokens`. Raise `--max-tokens` (or the saved `max_tokens`), or split the change into smaller commits. |
+| **`snapshot_size_limit`** | An untracked file over 8 MiB was not captured in the workspace snapshot. Split the file or review a commit containing it. |
+| **`empty`** | Nothing to do — `ocr scan` skips a file with no content, such as an empty `__init__.py`. |
 
 ## Priority chain
 
@@ -27,100 +73,6 @@ just falls through to the global / system layers.
 The system layer is **always** present (it ships in the binary), so there
 is always _some_ rule resolved.
 
-## Rule file format (layers 1–3)
-
-```json
-{
-  "include": ["src/**/*.{ts,tsx}", "src/**/*.go"],
-  "exclude": ["**/*.test.ts", "**/generated/**"],
-  "rules": [
-    {
-      "path": "src/api/**/*.go",
-      "rule": "All exported handlers must validate request bodies before use."
-    },
-    {
-      "path": "**/*mapper*.xml",
-      "rule": "Check SQL for injection risks, parameter errors, and missing closing tags."
-    }
-  ]
-}
-```
-
-Three independent fields:
-
-- `include` — optional. Glob patterns that _bypass_ built-in default
-  exclude patterns (test-file exclusions — see below). It is not a
-  whitelist: files not matching any `include` pattern still proceed
-  through the `unsupported_ext` and `default_path` checks and may still
-  be reviewed.
-- `exclude` — optional. Glob patterns for files OCR must _not_ review.
-  Highest precedence among user-configured filters.
-- `rules` — array of `{path, rule}` entries, evaluated **in declaration
-  order**. The first `path` whose glob matches the file determines the
-  prompt OCR sends to the model for that file.
-
-Each `rules` entry also accepts an optional third field:
-
-- `merge_system_rule` — optional, defaults to `false`. When `false`
-  (the default), a matching entry **replaces** the built-in system rule
-  for that file. When `true`, the matched system rule is kept and the
-  user rule is **combined** with it.
-
-```json
-{
-  "rules": [
-    {
-      "path": "**/*",
-      "rule": "Security review: flag hardcoded secrets, unvalidated redirects, and missing authz checks.",
-      "merge_system_rule": true
-    }
-  ]
-}
-```
-
-With that entry in place, `ocr rules check src/main/java/com/example/UserService.java`
-reports both halves:
-
-```
-$ ocr rules check src/main/java/com/example/UserService.java
-Source: Project (.opencodereview/rule.json)
-Pattern: **/*
-Rule:
-────────────────────────────────────────
-## System-Specific Rules (Mandatory)
-
-…contents of java.md…
-
----
-
-## User-Specific Rules (Mandatory)
-
-Security review: flag hardcoded secrets, unvalidated redirects, and missing authz checks.
-────────────────────────────────────────
-```
-
-Two things are worth knowing about how the merge is assembled:
-
-- The **system half is resolved per file**, not once for the run. The
-  entry above is a catch-all, yet a `.java` file gets `java.md`, a `.py`
-  file gets `python.md`, an unrecognized extension uses `default.md`.
-  One entry therefore adds your rule on top of the right language rules
-  everywhere, without repeating it per extension.
-- Either half may be empty. If the system layer resolves to nothing for
-  a file, you get your rule alone; if your rule text is empty, you get
-  the system rule alone. In neither case is the other half replaced by a
-  placeholder.
-
-The field is read from all three user layers — `--rule`, the project's
-`.opencodereview/rule.json`, and `~/.opencodereview/rule.json`. Layer
-priority is unchanged: the first matching entry still wins, and a
-matching layer still shadows the layers below it.
-
-The limitation to keep in mind: merging reaches the **system** layer
-only. If two of your own entries match the same file, the first one
-still wins outright — `merge_system_rule` does not combine them with
-each other.
-
 ### Glob features
 
 OCR uses [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/bmatcuk/doublestar/v4)
@@ -136,295 +88,6 @@ for matching:
 
 > Patterns are matched **case-insensitively** (file path is lowercased
 > before matching). When in doubt, use `ocr rules check <path>` to confirm.
-
-## How files are filtered
-
-The filter is a six-gate algorithm in
-[`internal/agent/selection.go`](https://github.com/alibaba/open-code-review/blob/main/internal/agent/selection.go).
-For each diff, OCR asks:
-
-1. **`binary`** — Is the file binary? Excluded.
-2. **`secret_exclude`** — Does either path match a built-in secret-path
-   protection? Excluded. This protection runs before user rules and cannot
-   be overridden by an `include` pattern; the patterns are listed under
-   [Built-in secret paths](#built-in-secret-paths) below.
-
-3. **`user_exclude`** — Does the path match any user `exclude` pattern?
-   Excluded.
-4. **`user_include`** — If the user defined `include`, does the path
-   match? If yes, **kept immediately** (bypasses the `unsupported_ext`
-   and `default_path` gates below).
-5. **`unsupported_ext`** — Is the file extension in the
-   [allowlist](https://github.com/alibaba/open-code-review/blob/main/internal/config/allowlist/supported_file_types.json)?
-   Excluded if not.
-6. **`default_path`** — Does the path match a built-in exclude pattern?
-   Excluded. These cover test files (`**/*_test.go`,
-   `**/*.test.{js,jsx,ts,tsx}`, `**/*_spec.rb`, …) and dependency or
-   build-output directories (`**/node_modules/**`, `**/vendor/**`,
-   `**/target/**`, …).
-
-Files that survive all six gates are sent to the LLM, unless the diff
-alone exceeds 80% of `max_tokens`: `selectFiles` applies that ceiling
-after the gates and excludes the file as `too_large`. It also marks a
-file whose new path is `/dev/null` as `deleted`; there's no new content
-to review. Use `ocr review --preview` to print the result of this filter
-without spending a token.
-
-### Built-in secret paths
-
-The built-in secret paths are not reviewed (see
-[`internal/config/allowlist/default_secret_patterns.json`](https://github.com/alibaba/open-code-review/blob/main/internal/config/allowlist/default_secret_patterns.json)):
-
-- `**/.ssh/**`
-- `**/id_rsa`
-- `**/id_dsa`
-- `**/id_ecdsa`
-- `**/id_ed25519`
-- `**/.netrc`
-- `**/_netrc`
-- `**/.npmrc`
-- `**/.pypirc`
-- `**/.dockercfg`
-
-`.env` and any `.env.*` variant is likewise treated as a secret path, except the templates `.env.example`, `.env.sample`, and `.env.template`.
-
-### Default path exclusions
-
-The built-in exclude list (see
-[`internal/config/allowlist/default_exclude_patterns.json`](https://github.com/alibaba/open-code-review/blob/main/internal/config/allowlist/default_exclude_patterns.json))
-covers two groups. Test files across languages, plus test fixtures,
-snapshots, and generated code:
-
-- `**/*_test.go`
-- `**/src/test/java/**/*.java`
-- `**/src/test/**/*.{kt,kts}`
-- `**/*Test.fs`
-- `**/*.test.{js,jsx,ts,tsx}`
-- `**/*.spec.{js,jsx,ts,tsx}`
-- `**/__tests__/**`
-- `**/test/**/*_test.py`
-- `**/tests/**/*_test.py`
-- `**/*_test.py`
-- `**/test_*.py`
-- `**/*_spec.rb`
-- `**/spec/**/*_spec.rb`
-- `**/*Test.java`
-- `**/*Tests.java`
-- `**/*_test.rs`
-- `**/oh_modules/**`
-- `**/*.test.ets`
-- `**/test/**/*.jl`
-- `**/test/**/*.hs`
-- `**/*Spec.hs`
-- `**/test/**/*.lhs`
-- `**/*Spec.lhs`
-- `**/tests/**/*.nim`
-- `**/tests/**/*.nu`
-- `**/test/**/*.nu`
-- `**/*_test.nu`
-- `**/test_*.nu`
-- `**/test-*.nu`
-- `**/tests/**/*.R`
-- `**/__snapshots__/**`
-- `**/*.snap`
-- `**/testdata/**`
-- `**/fixtures/**`
-- `**/.ipynb_checkpoints/**`
-- `**/*.generated.*`
-- `**/*.gen.go`
-- `**/*.pb.go`
-- `**/*.pb.cc`
-- `**/*.pb.h`
-- `**/*Test.swift`
-- `**/*Tests.swift`
-- `**/Tests/**/*.swift`
-- `**/tests/**/*.elm`
-- `**/vendor/**/*.{jsonnet,libsonnet}`
-- `**/test/**/*.zig`
-- `**/*_test.zig`
-- `**/kitex_gen/**/*.go`
-- `**/*.capnp.h`
-- `**/*.capnp.go`
-- `**/*.capnp.ts`
-- `**/*_capnp.rs`
-- `**/*_capnp.py`
-- `**/test/**/*.ml`
-- `**/tb_*.{v,sv,vhd,vhdl}`
-- `**/*_tb.{v,sv,vhd,vhdl}`
-- `lib/**/*.sol`
-- `**/*.t.sol`
-- `**/test/**/*.sol`
-- `**/tests/**/*.sol`
-- `**/test/**/*.vy`
-- `**/tests/**/*.vy`
-
-…and dependency or build-output directories:
-
-- `**/node_modules/**`
-- `**/bower_components/**`
-- `**/vendor/**`
-- `**/target/**`
-- `**/dist/**`
-- `**/__pycache__/**`, `**/.venv/**`, `**/site-packages/**`
-- `**/Pods/**`, `**/Carthage/**`
-- `**/.next/**`, `**/.nuxt/**`, `**/.gradle/**`, `**/.terraform/**`, …
-
-`**/build/**` and `**/bin/**` are deliberately absent: projects keep
-hand-written sources in both.
-
-The same noisy directories are also filtered earlier, at the diff level in
-[`internal/diff/git.go`](https://github.com/alibaba/open-code-review/blob/main/internal/diff/git.go).
-That list matches by path prefix, so it catches only a directory at the
-**repository root**. `vendor/pkg/x.go` never reaches the per-file filter and
-is reported as `provider_directory`; `api/vendor/pkg/x.go` does reach it and
-is reported as `default_path`. Only the second can be brought back by an
-`include` rule.
-
-To **review** a file that matches one of these patterns, add
-it to the user `include` list — that overrides the default-path gate.
-
-## Rule resolution per file
-
-After filtering decides a file _will_ be reviewed, OCR picks the rule
-text the agent should follow:
-
-1. Try `--rule` (custom) layer in declaration order.
-2. Try `<repo>/.opencodereview/rule.json` in declaration order.
-3. Try `~/.opencodereview/rule.json` in declaration order.
-4. Fall back to the embedded system rule layer.
-
-Selected embedded `system_rules.json` patterns are shown below in relative
-matching order:
-
-| Pattern                             | Rule doc                                                                                              |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `**/*.properties`                   | `properties.md` — i18n / configuration files.                                                         |
-| `**/*{mapper,dao}*.xml`             | `mapper_dao_xml.md` — MyBatis-style mapper SQL.                                                       |
-| `**/pom.xml`                        | `pom_xml.md` — Maven dependencies.                                                                    |
-| `**/build.gradle`                   | `build_gradle.md` — Gradle dependencies.                                                              |
-| `**/package.json`                   | `package_json.md` — NPM dependencies / scripts.                                                       |
-| `**/Cargo.toml`                     | `cargo_toml.md` — Rust manifest.                                                                      |
-| `**/composer.json`                  | `composer_json.md` — Composer dependencies, autoloading, scripts, plugins, and package configuration. |
-| `**/*.{json,json5}`                 | `json.md` — generic JSON (also matches `.json5`).                                                     |
-| `.github/workflows/**/*.{yaml,yml}` | `github_workflows.md` — GitHub Actions workflow YAML.                                                 |
-| `.github/**/*.{yaml,yml}`           | `github_config.md` — other `.github` config YAML.                                                     |
-| `**/*.{yaml,yml}`                   | `yaml.md`                                                                                             |
-| `**/*.java`                         | `java.md`                                                                                             |
-| `**/*.go`                           | `go.md` — Go source.                                                                                  |
-| `**/*.{ftl,ftlh,ftlx}`              | `freemarker.md` — FreeMarker templates (SSTI / XSS / null handling).                                  |
-| `**/*.{hbs,mustache}`               | `handlebars_mustache.md` — Handlebars and Mustache templates.                                         |
-| `**/*.{jinja2,j2}`                  | `jinja.md` — Jinja templates                                                                          |
-| `**/*.ets`                          | `arkts.md` — ArkTS / HarmonyOS.                                                                       |
-| `**/*.astro`                        | `astro.md` — Astro components and islands.                                                            |
-| `**/*.{ts,js,tsx,jsx,mjs,cjs}`      | `ts_js_tsx_jsx.md`                                                                                    |
-| `**/*.{kt,kts}`                     | `kotlin.md`                                                                                           |
-| `**/*.{fs,fsi,fsx}`                 | `fsharp.md` — F# implementation, signature, and script files.                                         |
-| `**/*.rs`                           | `rust.md`                                                                                             |
-| `**/*.R`                            | `r.md`                                                                                                |
-| `**/*.{cpp,cc,cxx,hpp,hxx}`         | `cpp.md`                                                                                              |
-| `**/*.c`                            | `c.md`                                                                                                |
-| `**/*.{py,pyi,ipynb}`               | `python.md` — Python source.                                                                          |
-| `**/*.{php,phtml}`                  | `php.md` — PHP source and PHP templates.                                                              |
-| `**/*.proto`                        | `protobuf.md` — Protocol Buffers wire compatibility.                                                  |
-| `**/*.po`                           | `po.md` — gettext translation source catalogs.                                                        |
-| `**/*.pot`                          | `pot.md` — gettext template files.                                                                    |
-| `**/*.{graphql,gql}`                | `graphql.md` — GraphQL schema and operations.                                                         |
-| `**/*.prisma`                       | `prisma.md` — Prisma schema.                                                                          |
-| `**/*.jl`                           | `julia.md` — Julia source.                                                                            |
-| `**/*.{tf,tofu,hcl,tfvars}`         | `terraform.md` — Terraform / HCL.                                                                     |
-| `**/*.bicep`                        | `bicep.md` — Bicep (Azure) templates.                                                                 |
-| `**/*.nu`                           | `nushell.md` — Nushell scripts.                                                                       |
-| `**/*.elm`                          | `elm.md` - Elm source.                                                                                |
-| `**/*.{jsonnet,libsonnet}`          | `jsonnet.md` — Jsonnet configuration templates and libraries.                                         |
-| `**/*.thrift`                       | `thrift.md` — Apache Thrift IDL wire compatibility.                                                   |
-| `**/*.capnp`                        | `capnp.md` — Cap'n Proto schema wire compatibility.                                                   |
-| `**/*.{glsl,hlsl,wgsl,metal}`       | `shader.md` — GLSL, HLSL, WGSL, and Metal shaders.                                                     |
-| `**/*.{v,sv,vh}`                    | `verilog.md` — Verilog and SystemVerilog RTL.                                                         |
-| `**/*.{vhd,vhdl}`                   | `vhdl.md` — VHDL RTL.                                                                                 |
-| `**/*.m`                            | `matlab.md` (or `objc.md` via [content sniffing](#content-sniffing-for-m-files))                      |
-| `**/*.mm`                           | `objc.md` — Objective-C++ source.                                                                     |
-| `**/*.sol`                          | `solidity.md` — Solidity smart contracts.                                                             |
-| `**/*.vy`                           | `vyper.md` — Vyper smart contracts.                                                                   |
-| `**/*.rego`                         | `rego.md` — Rego policy (OPA).                                                                        |
-| `**/*.{ps1,psm1,psd1}` | `powershell.md` — PowerShell scripts, modules, and data/manifest files. |
-| _(fallback)_                        | `default.md`                                                                                          |
-
-The resolved rule body becomes the `{{system_rule}}` placeholder in the
-plan and main task prompts.
-
-### Content sniffing for `.m` files
-
-`.m` is shared by MATLAB and Objective-C. OCR peeks at the file's first
-non-blank line to disambiguate: if it looks like Objective-C (e.g. `#import`,
-`@implementation`, a C-style comment), `objc.md` is used instead of
-`matlab.md`. When the content cannot be read, resolution falls back to
-`matlab.md`.
-
-> **Stability note.** The sniff heuristic may change between OCR versions. If
-> you need deterministic `.m` routing, set an explicit project-level rule for
-> your `.m` paths — project rules always outrank the system layer.
-
-## Inspecting which rule wins: `ocr rules check`
-
-```bash
-$ ocr rules check src/main/java/com/example/UserService.java
-File: src/main/java/com/example/UserService.java
-Source: System built-in
-Pattern: **/*.java
-Rule:
-────────────────────────────────────────
-…contents of java.md…
-────────────────────────────────────────
-```
-
-```bash
-$ ocr rules check --rule custom.json src/main/resources/mapper/UserMapper.xml
-File: src/main/resources/mapper/UserMapper.xml
-Source: Custom (--rule)
-Pattern: **/*mapper*.xml
-Rule:
-────────────────────────────────────────
-…contents of your custom rule…
-────────────────────────────────────────
-```
-
-Use this whenever a rule isn't behaving the way you expected — it tells
-you the **layer** and the **pattern** that won.
-
-## Recipes
-
-### Project-level: enforce a coding standard
-
-Save as `<repo>/.opencodereview/rule.json` and commit:
-
-```json
-{
-  "rules": [
-    {
-      "path": "src/api/**/*.go",
-      "rule": "Every public handler must `defer tx.Rollback()` immediately after starting a transaction."
-    },
-    {
-      "path": "**/*mapper*.xml",
-      "rule": "Check SQL for injection risks, missing parameter binding, and unclosed XML tags."
-    }
-  ]
-}
-```
-
-### Project-level: skip generated code, focus on src
-
-```json
-{
-  "include": ["src/**/*.{ts,tsx,js,jsx}"],
-  "exclude": ["**/*.gen.ts", "**/generated/**"]
-}
-```
-
-With `include` set, files inside `src/` are kept even if they'd otherwise
-be dropped by a built-in default exclude pattern (e.g., a test file).
-Files outside `src/` still go through the normal ext / default checks —
-`include` is a bypass, not a whitelist.
 
 ### Per-PR override
 
@@ -451,37 +114,251 @@ inherits them:
 }
 ```
 
-### Global security rules on top of the built-in language rules
+### Built-in secret paths
 
-A catch-all user rule **replaces** the built-in per-language rules by
-default, so adding one entry for `**/*` would quietly drop `java.md`,
-`python.md` and the rest everywhere. Set `merge_system_rule` to keep
-both:
+The built-in secret paths are not reviewed (see
+[`internal/config/allowlist/default_secret_patterns.json`](https://github.com/alibaba/open-code-review/blob/main/internal/config/allowlist/default_secret_patterns.json)):
 
-```json
-{
-  "rules": [
-    {
-      "path": "**/*",
-      "rule": "Security review: flag hardcoded secrets, unvalidated redirects, and missing authz checks.",
-      "merge_system_rule": true
-    }
-  ]
-}
-```
+- `**/.ssh/**`
+- `**/id_rsa`
+- `**/id_dsa`
+- `**/id_ecdsa`
+- `**/id_ed25519`
+- `**/.netrc`
+- `**/_netrc`
+- `**/.npmrc`
+- `**/.pypirc`
+- `**/.dockercfg`
 
-Save it at `~/.opencodereview/rule.json` to apply it to every repo, or
-in `<repo>/.opencodereview/rule.json` to apply it to one. Because the
-system half is resolved per file, each language still gets its own
-built-in rules alongside yours — no need to enumerate extensions.
+`.env` and any `.env.*` variant is likewise treated as a secret path, except the templates `.env.example`, `.env.sample`, and `.env.template`.
 
-The global file is the **lowest** of the three user layers. If `--rule`
-or the project's `.opencodereview/rule.json` has an entry that matches
-the same file, that entry wins and the global one is never reached, so
-put the catch-all rule in only one place.
+### Default path exclusions
 
-## See Also
+<details>
+<summary>default_exclude_patterns.json</summary>
 
-- [CLI Reference](../cli-reference/) — `ocr review --rule`, `--preview`, and `ocr rules check`.
-- [Configuration](../configuration/) — config file locations and the layered resolution chain.
-- [Architecture](../architecture/) — how the resolved rule feeds the agent prompt.
+The built-in exclude list (see
+[`internal/config/allowlist/default_exclude_patterns.json`](https://github.com/alibaba/open-code-review/blob/main/internal/config/allowlist/default_exclude_patterns.json))
+covers test files, fixtures, snapshots, generated code, dependencies,
+caches, and build outputs:
+
+- `**/*_test.go`
+- `**/src/test/java/**/*.java`
+- `**/src/test/**/*.{kt,kts}`
+- `**/*Test.fs`
+- `**/*.test.{js,jsx,ts,tsx,mts,cts}`
+- `**/*.spec.{js,jsx,ts,tsx,mts,cts}`
+- `**/__tests__/**`
+- `**/test/**/*_test.py`
+- `**/tests/**/*_test.py`
+- `**/*_test.py`
+- `**/test_*.py`
+- `**/*_spec.rb`
+- `**/spec/**/*_spec.rb`
+- `**/*Test.java`
+- `**/*Tests.java`
+- `**/*_test.rs`
+- `**/*_tests.rs`
+- `**/tests.rs`
+- `**/tests/**/*.rs`
+- `**/benches/**/*.rs`
+- `**/*_{test,tests,unittest,benchmark}.{c,cc,cpp,cxx}`
+- `**/{test,tests,unittests}/**/*.{c,h,cc,cpp,cxx,hpp,hxx}`
+- `**/{bench,benchmarks}/**/*.{c,h,cc,cpp,cxx,hpp,hxx}`
+- `**/oh_modules/**`
+- `**/*.test.ets`
+- `**/test/**/*.jl`
+- `**/test/**/*.hs`
+- `**/*Spec.hs`
+- `**/test/**/*.lhs`
+- `**/*Spec.lhs`
+- `**/tests/**/*.nim`
+- `**/tests/**/*.nu`
+- `**/test/**/*.nu`
+- `**/*_test.nu`
+- `**/test_*.nu`
+- `**/test-*.nu`
+- `**/tests/**/*.R`
+- `**/test/**/*.{clj,cljs,cljc}`
+- `**/*_test.{clj,cljs,cljc}`
+- `**/resources/public/js/compiled/**/*.{js,cljs,cljc,edn}`
+- `**/.cpcache/**`
+- `**/.shadow-cljs/**`
+- `**/__snapshots__/**`
+- `**/*.snap`
+- `**/testdata/**`
+- `**/fixtures/**`
+- `**/.ipynb_checkpoints/**`
+- `**/*.generated.*`
+- `**/*.gen.go`
+- `**/*.pb.go`
+- `**/*.pb.cc`
+- `**/*.pb.h`
+- `**/*Test.swift`
+- `**/*Tests.swift`
+- `**/Tests/**/*.swift`
+- `**/tests/**/*.elm`
+- `**/test/**/*.zig`
+- `**/*_test.zig`
+- `**/kitex_gen/**/*.go`
+- `**/*.capnp.h`
+- `**/*.capnp.go`
+- `**/*.capnp.ts`
+- `**/*_capnp.rs`
+- `**/*_capnp.py`
+- `**/build/**/*.move`
+- `**/tests/**/*.move`
+- `**/*_test.move`
+- `**/*_tests.move`
+- `**/test/**/*.ml`
+- `**/tb_*.{v,sv,vhd,vhdl}`
+- `**/*_tb.{v,sv,vhd,vhdl}`
+- `lib/**/*.sol`
+- `**/*.t.sol`
+- `**/test/**/*.sol`
+- `**/tests/**/*.sol`
+- `**/test/**/*.vy`
+- `**/tests/**/*.vy`
+- `**/node_modules/**`
+- `**/bower_components/**`
+- `**/.pnpm-store/**`
+- `**/.yarn/{cache,unplugged,releases,sdks,patches}/**`
+- `**/.pnp.cjs`
+- `**/.pnp.loader.mjs`
+- `**/package-lock.json`
+- `**/pnpm-lock.yaml`
+- `**/npm-shrinkwrap.json`
+- `**/*.min.{js,css}`
+- `**/dist/**`
+- `**/.next/**`
+- `**/.nuxt/**`
+- `**/.svelte-kit/**`
+- `**/.astro/**`
+- `**/.turbo/**`
+- `**/.angular/**`
+- `**/.parcel-cache/**`
+- `**/.docusaurus/**`
+- `**/vendor/**`
+- `**/.bundle/**`
+- `**/target/**`
+- `**/.gradle/**`
+- `**/__pycache__/**`
+- `**/.venv/**`
+- `**/venv/**`
+- `**/site-packages/**`
+- `**/*.egg-info/**`
+- `**/.tox/**`
+- `**/.mypy_cache/**`
+- `**/.pytest_cache/**`
+- `**/.ruff_cache/**`
+- `**/Pods/**`
+- `**/Carthage/**`
+- `**/.build/**`
+- `**/obj/**`
+- `**/.dart_tool/**`
+- `**/.terraform/**`
+- `**/.terraform.lock.hcl`
+- `**/.stack-work/**`
+- `**/coverage/lcov-report/**`
+
+`**/build/**` and `**/bin/**` are deliberately absent: projects keep
+hand-written sources in both.
+
+For example, `vendor/pkg/x.go` is skipped as `provider_directory`. `api/vendor/pkg/x.go` matches `default_path` instead, so only the latter can be included with `include`.
+
+</details>
+
+## Rule resolution per file
+
+<details>
+<summary>Built-in rules by file pattern</summary>
+
+| Pattern                                         | Rule doc                                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `**/*.properties`                               | `properties.md` — i18n / configuration files.                                                         |
+| `**/*{mapper,dao}*.xml`                         | `mapper_dao_xml.md` — MyBatis-style mapper SQL.                                                       |
+| `**/pom.xml`                                    | `pom_xml.md` — Maven dependencies.                                                                    |
+| `**/build.gradle`                               | `build_gradle.md` — Gradle dependencies.                                                              |
+| `**/package.json`                               | `package_json.md` — NPM dependencies / scripts.                                                       |
+| `**/Cargo.toml`                                 | `cargo_toml.md` — Rust manifest.                                                                      |
+| `**/Move.toml` | `move_toml.md` — Move package manifest. |
+| `**/*.move` | `move.md` — Move source. |
+| `**/composer.json`                              | `composer_json.md` — Composer dependencies, autoloading, scripts, plugins, and package configuration. |
+| `**/*.{json,json5,jsonc}`                       | `json.md` — generic JSON (also matches `.json5` and `.jsonc`). |
+| `.github/workflows/**/*.{yaml,yml}`             | `github_workflows.md` — GitHub Actions workflow YAML.                                                 |
+| `.github/**/*.{yaml,yml}`                       | `github_config.md` — other `.github` config YAML.                                                     |
+| `**/*.{yaml,yml}`                               | `yaml.md`                                                                                             |
+| `**/*.java`                                     | `java.md`                                                                                             |
+| `**/*.go`                                       | `go.md` — Go source.                                                                                  |
+| `**/*.{ftl,ftlh,ftlx}`                          | `freemarker.md` — FreeMarker templates (SSTI / XSS / null handling).                                  |
+| `**/*.{hbs,mustache}`                           | `handlebars_mustache.md` — Handlebars and Mustache templates.                                         |
+| `**/*.{jinja2,j2}`                              | `jinja.md` — Jinja templates                                                                          |
+| `**/*.tera`                                     | `tera.md` — Tera templates                                                                            |
+| `**/*.pug`                          | `pug.md` — Pug templates.                                                                             |
+| `**/*.{ejs,liquid,njk}`                         | `ejs_liquid_njk.md` — EJS, Liquid and Nunjucks templates (SSTI / XSS / escaping). |
+| `**/*.{haml,slim}`                              | `haml_slim.md` — HAML and Slim templates (SSTI / XSS / escaping / indentation semantics). |
+| `**/*.erb`                                      | `erb.md` — ERB templates (SSTI / XSS / escaping / whitespace and output structure). |
+| `**/*.ets`                                      | `arkts.md` — ArkTS / HarmonyOS.                                                                       |
+| `**/*.astro`                                    | `astro.md` — Astro components and islands.                                                            |
+| `**/*.{ts,js,tsx,jsx,mjs,cjs,mts,cts}`          | `ts_js_tsx_jsx.md`                                                                                    |
+| `**/*.{kt,kts}`                                 | `kotlin.md`                                                                                           |
+| `**/*.scala`                                    | `scala.md` |
+| `**/*.{fs,fsi,fsx}`                             | `fsharp.md` — F# implementation, signature, and script files.                                         |
+| `**/*.cs`                                       | `csharp.md` — C# source files. |
+| `**/*.rs`                                       | `rust.md`                                                                                             |
+| `**/*.{cpp,cc,cxx,hpp,hxx}`                     | `cpp.md`                                                                                              |
+| `**/*.c`                                        | `c.md`                                                                                                |
+| `**/*.{cu,cuh}`                                 | `cuda_hip.md` — CUDA kernels and headers.                                                             |
+| `**/*.hip`                                      | `cuda_hip.md` — HIP (AMD ROCm) kernels.                                                               |
+| `**/*.{py,pyi,ipynb}`                           | `python.md` — Python source.                                                                          |
+| `**/*.{rb,rake}`, `**/*.gemspec`, `**/{Gemfile,Rakefile}` | `ruby.md` — Ruby source, Rake tasks, gemspecs, Gemfile, and Rakefile. |
+| `**/*.{php,phtml}`                              | `php.md` — PHP source and PHP templates.                                                              |
+| `**/*.proto`                                    | `protobuf.md` — Protocol Buffers wire compatibility.                                                  |
+| `**/*.po`                                       | `po.md` — gettext translation source catalogs.                                                        |
+| `**/*.pot`                                      | `pot.md` — gettext template files.                                                                    |
+| `**/*.{graphql,gql}`                            | `graphql.md` — GraphQL schema and operations.                                                         |
+| `**/*.prisma`                                   | `prisma.md` — Prisma schema.                                                                          |
+| `**/*.jl`                                       | `julia.md` — Julia source.                                                                            |
+| `**/*.R`                                        | `r.md`                                                                                                |
+| `**/*.{tf,tofu,hcl,tfvars}`                     | `terraform.md` — Terraform / HCL.                                                                     |
+| `**/*.bicep`                                    | `bicep.md` — Bicep (Azure) templates.                                                                 |
+| `**/*.dhall` | `dhall.md` — Dhall configuration language. |
+| `**/*.nix`                          | `nix.md` — Nix expressions and flakes.                                                                |
+| `**/*.{hs,lhs}`                     | `haskell.md` — Haskell source.                                                                        |
+| `**/*.{nim,nims,nimble}`            | `nim.md` — Nim source and package manifests.                                                          |
+| `**/*.swift`                        | `swift.md` — Swift source.                                                                            |
+| `**/*.nu`                                       | `nushell.md` — Nushell scripts.                                                                       |
+| `**/*.elm`                                      | `elm.md` - Elm source.                                                                                |
+| `**/*.{jsonnet,libsonnet}`                      | `jsonnet.md` — Jsonnet configuration templates and libraries.                                         |
+| `**/*.zig`                          | `zig.md` — Zig source.                                                                                |
+| `**/*.thrift`                                   | `thrift.md` — Apache Thrift IDL wire compatibility.                                                   |
+| `**/*.{bzl,bazel,star}`, `**/{BUILD,WORKSPACE}` | `starlark.md` — Starlark and Bazel build, macro, and rule design.                                     |
+| `**/*.capnp`                                    | `capnp.md` — Cap'n Proto schema wire compatibility.                                                   |
+| `**/*.{ml,mli}`                     | `ocaml.md` — OCaml source.                                                                            |
+| `**/*.{re,rei}`                     | `ocaml.md` — ReasonML source.                                                                         |
+| `**/*.{v,sv,vh}`                                | `verilog.md` — Verilog and SystemVerilog RTL.                                                         |
+| `**/*.{vhd,vhdl}`                               | `vhdl.md` — VHDL RTL.                                                                                 |
+| `**/*.m`                                        | `matlab.md` (or `objc.md` via [content sniffing](#content-sniffing-for-m-files))                      |
+| `**/*.mm`                                       | `objc.md` — Objective-C++ source.                                                                     |
+| `**/*.sol`                                      | `solidity.md` — Solidity smart contracts.                                                             |
+| `**/*.vy`                                       | `vyper.md` — Vyper smart contracts.                                                                   |
+| `**/*.rego`                                     | `rego.md` — Rego policy (OPA).                                                                        |
+| `**/*.{glsl,hlsl,wgsl,metal}`                   | `shader.md` — GLSL, HLSL, WGSL, and Metal shaders.                                                    |
+| `**/*.{ps1,psm1,psd1}`                          | `powershell.md` — PowerShell scripts, modules, and data/manifest files.                               |
+| `**/*.{clj,cljs,cljc,edn}`                      | `clojure.md` — Clojure / ClojureScript source and EDN data. |
+| `**/*.sql`                                      | `sql.md` — SQL migrations and queries. |
+| _(fallback)_                                    | `default.md`                                                                                          |
+
+### Content sniffing for `.m` files
+
+`.m` is shared by MATLAB and Objective-C. OCR peeks at the file's first
+non-blank line to disambiguate: if it looks like Objective-C (e.g. `#import`,
+`@implementation`, a C-style comment), `objc.md` is used instead of
+`matlab.md`. When the content cannot be read, resolution falls back to
+`matlab.md`.
+
+To select a rule for `.m` files regardless of their contents, define a project rule for `**/*.m`.
+
+</details>
+
+[Code Review](../review/) · [Reviewing against requirements](../reviewing-requirements/) · [FAQ](../faq/)

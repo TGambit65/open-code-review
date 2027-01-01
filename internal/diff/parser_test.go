@@ -50,10 +50,57 @@ index 0000000..7654321
 	}
 }
 
-// TestParseDiffText_Rename guards against issue #99: a renamed file must be
-// recognized via the "rename from"/"rename to" extended header lines so that
-// the parser reads content at the NEW path instead of warning about the old
-// path ("cannot read file ... exit status 128").
+func TestParsePatchModeChanges(t *testing.T) {
+	const patch = `diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/old.sh b/new.sh
+old mode 100755
+new mode 100644
+similarity index 75%
+rename from old.sh
+rename to new.sh
+--- a/old.sh
++++ b/new.sh
+@@ -1 +1 @@
+-echo old
++echo new
+diff --git a/example.patch b/example.patch
+index 1234567..89abcde 100644
+--- a/example.patch
++++ b/example.patch
+@@ -1 +1 @@
+-old mode 100644
++new mode 100755
+diff --git a/empty.go b/empty.go
+new file mode 100644
+diff --git a/gone.go b/gone.go
+deleted file mode 100755
+`
+	diffs := ParsePatch(strings.ReplaceAll(patch, "\n", "\r\n"))
+	if len(diffs) != 5 {
+		t.Fatalf("got %d diffs, want 5", len(diffs))
+	}
+	if d := diffs[0]; d.OldMode != "100644" || d.NewMode != "100755" || d.Insertions != 0 || d.Deletions != 0 {
+		t.Errorf("mode-only change: %+v", d)
+	}
+	if !strings.Contains(diffs[0].Diff, "old mode 100644\nnew mode 100755") {
+		t.Errorf("mode headers missing from patch: %q", diffs[0].Diff)
+	}
+	if d := diffs[1]; d.OldMode != "100755" || d.NewMode != "100644" || !d.IsRenamed || d.Insertions != 1 || d.Deletions != 1 {
+		t.Errorf("rename with mode and content changes: %+v", d)
+	}
+	if d := diffs[2]; d.OldMode != "" || d.NewMode != "" {
+		t.Errorf("unexpected modes from index or hunk: %+v", d)
+	}
+	if d := diffs[3]; d.OldMode != "" || d.NewMode != "100644" {
+		t.Errorf("added file modes: %+v", d)
+	}
+	if d := diffs[4]; d.OldMode != "100755" || d.NewMode != "" {
+		t.Errorf("deleted file modes: %+v", d)
+	}
+}
+
 func TestParseDiffText_Rename(t *testing.T) {
 	diffText := `diff --git a/pkg/old name.go b/pkg/new name.go
 similarity index 95%
@@ -87,6 +134,72 @@ index 1234567..89abcde 100644
 	}
 	if d.IsNew || d.IsDeleted {
 		t.Errorf("IsNew/IsDeleted = %v/%v, want false/false", d.IsNew, d.IsDeleted)
+	}
+}
+
+// TestParseDiffText_SamePathHeaderWithDelimiterInPath covers a bare "diff --git"
+// header whose only delimiter-looking " b/" sits inside the pathname itself.
+// Git writes the same path on both sides of a non-rename header, so the split
+// whose sides agree is the one it wrote; reading the first delimiter instead
+// turns "x b/y.go" into a rename to "y.go b/x b/y.go", and nothing can be read
+// from a path that does not exist.
+func TestParseDiffText_SamePathHeaderWithDelimiterInPath(t *testing.T) {
+	diffText := `diff --git a/x b/y.go b/x b/y.go
+index 789ca71..aa33d82 100644
+--- a/x b/y.go
++++ b/x b/y.go
+@@ -1,1 +1,2 @@
+ package y
++var Changed = true
+`
+	diffs, err := ParseDiffText(context.Background(), diffText, t.TempDir(), "", nil)
+	if err != nil {
+		t.Fatalf("ParseDiffText: %v", err)
+	}
+	if len(diffs) != 1 {
+		t.Fatalf("expected 1 diff, got %d", len(diffs))
+	}
+	d := diffs[0]
+	if d.OldPath != "x b/y.go" || d.NewPath != "x b/y.go" {
+		t.Errorf("paths = %q / %q, want %q on both sides", d.OldPath, d.NewPath, "x b/y.go")
+	}
+	if d.IsRenamed {
+		t.Error("IsRenamed = true, want false: a header naming one path on both sides is not a rename")
+	}
+	if d.Insertions != 1 {
+		t.Errorf("Insertions = %d, want 1", d.Insertions)
+	}
+}
+
+// TestParseDiffText_AmbiguousRenameHeaderStillUsesRenameLines pins that a
+// rename whose two paths both contain " b/" keeps taking its paths from the
+// "rename from"/"rename to" lines, which stay authoritative when no split of
+// the header names the same path twice.
+func TestParseDiffText_AmbiguousRenameHeaderStillUsesRenameLines(t *testing.T) {
+	diffText := `diff --git a/x b/old.go b/x b/new.go
+similarity index 90%
+rename from x b/old.go
+rename to x b/new.go
+index 789ca71..aa33d82 100644
+--- a/x b/old.go
++++ b/x b/new.go
+@@ -1,1 +1,1 @@
+-package old
++package new
+`
+	diffs, err := ParseDiffText(context.Background(), diffText, t.TempDir(), "", nil)
+	if err != nil {
+		t.Fatalf("ParseDiffText: %v", err)
+	}
+	if len(diffs) != 1 {
+		t.Fatalf("expected 1 diff, got %d", len(diffs))
+	}
+	d := diffs[0]
+	if d.OldPath != "x b/old.go" || d.NewPath != "x b/new.go" {
+		t.Errorf("paths = %q / %q, want %q / %q", d.OldPath, d.NewPath, "x b/old.go", "x b/new.go")
+	}
+	if !d.IsRenamed {
+		t.Error("IsRenamed = false, want true")
 	}
 }
 

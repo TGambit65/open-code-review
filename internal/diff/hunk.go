@@ -35,6 +35,42 @@ type Hunk struct {
 
 var hunkHeaderRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
+// IsHeaderOnly requires a Git file header: missing or non-Git text is not
+// evidence that a file has no content changes.
+func IsHeaderOnly(patch string) bool {
+	return strings.HasPrefix(patch, "diff --git ") && !strings.Contains(patch, "\n@@")
+}
+
+func hunkHeader(line string) (Hunk, bool) {
+	if !strings.HasPrefix(line, "@@ ") {
+		return Hunk{}, false
+	}
+	match := hunkHeaderRe.FindStringSubmatch(line)
+	if match == nil {
+		return Hunk{}, false
+	}
+	count := func(value string) int {
+		if value == "" {
+			return 1
+		}
+		parsed, _ := strconv.Atoi(value)
+		return parsed
+	}
+	oldStart, _ := strconv.Atoi(match[1])
+	newStart, _ := strconv.Atoi(match[3])
+	return Hunk{OldStart: oldStart, OldCount: count(match[2]), NewStart: newStart, NewCount: count(match[4])}, true
+}
+
+func HunkRanges(patch string) []Hunk {
+	var ranges []Hunk
+	for line := range strings.SplitSeq(patch, "\n") {
+		if header, ok := hunkHeader(line); ok {
+			ranges = append(ranges, header)
+		}
+	}
+	return ranges
+}
+
 // ParseHunks parses raw unified diff text for a single file into a slice of Hunks.
 // Lines before the first @@ header (file-level headers like "diff --git", "---", "+++") are ignored.
 func ParseHunks(rawDiffText string) []Hunk {
@@ -43,27 +79,9 @@ func ParseHunks(rawDiffText string) []Hunk {
 	var current *Hunk
 
 	for _, line := range lines {
-		if m := hunkHeaderRe.FindStringSubmatch(line); m != nil {
-			// Flush previous hunk
-			if current != nil {
-				hunks = append(hunks, *current)
-			}
-			oldStart, _ := strconv.Atoi(m[1])
-			oldCount := 1
-			if m[2] != "" {
-				oldCount, _ = strconv.Atoi(m[2])
-			}
-			newStart, _ := strconv.Atoi(m[3])
-			newCount := 1
-			if m[4] != "" {
-				newCount, _ = strconv.Atoi(m[4])
-			}
-			current = &Hunk{
-				OldStart: oldStart,
-				OldCount: oldCount,
-				NewStart: newStart,
-				NewCount: newCount,
-			}
+		if header, ok := hunkHeader(line); ok {
+			hunks = append(hunks, header)
+			current = &hunks[len(hunks)-1]
 			continue
 		}
 
@@ -71,11 +89,9 @@ func ParseHunks(rawDiffText string) []Hunk {
 			continue // skip file-level headers and preamble
 		}
 
-		// Skip metadata lines that can appear inside hunks
 		if strings.HasPrefix(line, "\\ No newline at end of file") {
 			continue
 		}
-		// Stop processing if we hit another file's diff header
 		if strings.HasPrefix(line, "diff --git ") {
 			break
 		}
@@ -102,11 +118,6 @@ func ParseHunks(rawDiffText string) []Hunk {
 				Content: content,
 			})
 		}
-	}
-
-	// Flush last hunk
-	if current != nil {
-		hunks = append(hunks, *current)
 	}
 
 	return hunks

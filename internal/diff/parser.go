@@ -48,12 +48,46 @@ func splitDiffLines(text string) []string {
 }
 
 // parseDiffHeaderLine extracts the two pathnames from a "diff --git" line,
-// falling back to parseQuotedDiffHeader when git has quoted a side (see there).
+// preferring the split a bare header names twice and falling back to
+// parseQuotedDiffHeader when git has quoted a side (see there).
+//
+// The two sides are separated by the same " b/" a pathname can contain, and git
+// does not quote a space, so the delimiter diffHeaderRe takes -- the first one --
+// is not always the separator. "diff --git a/x b/y.go b/x b/y.go" was read as a
+// rename from "x" to "y.go b/x b/y.go", and the file was then reviewed under a
+// path that does not exist. A same-path header is unambiguous when its two
+// operands agree. Renames and copies can also admit an equal split, so their
+// extended headers remain authoritative over these provisional paths.
 func parseDiffHeaderLine(line string) (oldPath string, newPath string, ok bool) {
+	if rest, isHeader := strings.CutPrefix(line, "diff --git "); isHeader {
+		if sameOld, sameNew, ok := splitSamePathHeader(rest); ok {
+			return sameOld, sameNew, true
+		}
+	}
 	if m := diffHeaderRe.FindStringSubmatch(line); m != nil {
 		return m[1], m[2], true
 	}
 	return parseQuotedDiffHeader(line)
+}
+
+// splitSamePathHeader reports the split of a bare operand pair whose two sides
+// are the same pathname, which is the shape git writes for every header that is
+// not a rename or a copy. rest is the line after "diff --git ".
+//
+// An equal split can only be the separator: at a " b/" inside the pathname of
+// such a header the two sides differ by an odd number of bytes, so they never
+// match, and the separator is the only split that can.
+func splitSamePathHeader(rest string) (oldPath string, newPath string, ok bool) {
+	for i := 0; i+3 <= len(rest); i++ {
+		if rest[i] != ' ' || rest[i+1] != 'b' || rest[i+2] != '/' {
+			continue
+		}
+		stripped, isOld := strings.CutPrefix(rest[:i], "a/")
+		if newPath = rest[i+3:]; isOld && stripped == newPath {
+			return stripped, newPath, true
+		}
+	}
+	return "", "", false
 }
 
 // ParseDiffText splits the unified diff text into per-file Diff structs.
@@ -62,10 +96,44 @@ func parseDiffHeaderLine(line string) (oldPath string, newPath string, ok bool) 
 // runner, if non-nil, is used to execute git subprocesses through a
 // shared concurrency limiter.
 func ParseDiffText(ctx context.Context, diffText string, repoDir string, ref string, runner *gitcmd.Runner) ([]model.Diff, error) {
-	lines := splitDiffLines(diffText)
+	return parseDiffText(ctx, diffText, repoDir, ref, runner, true)
+}
+
+func parseDiffText(ctx context.Context, diffText, repoDir, ref string, runner *gitcmd.Runner, withContents bool) ([]model.Diff, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	diffs := ParsePatch(diffText)
+	for index := range diffs {
+		if !withContents && !diffs[index].IsDeleted {
+			continue
+		}
+		finalizeDiff(ctx, &diffs[index], repoDir, ref, runner)
+	}
+	return diffs, nil
+}
+
+func ParsePatch(diffText string) []model.Diff {
+	return parsePatch(diffText, "")
+}
+
+func parsePatch(diffText, trailingLines string) []model.Diff {
 	var diffs []model.Diff
 	var current *model.Diff
 	var buf strings.Builder
+	flush := func() {
+		if current == nil {
+			return
+		}
+		current.OldPath = strings.Clone(current.OldPath)
+		if current.NewPath == current.OldPath {
+			current.NewPath = current.OldPath
+		} else {
+			current.NewPath = strings.Clone(current.NewPath)
+		}
+		current.Diff = strings.TrimSuffix(buf.String(), "\n")
+		diffs = append(diffs, *current)
+		buf.Reset()
+	}
 	// inHunk tracks whether the current line sits inside a "@@" hunk of the
 	// current file's section. Only hunk content lines carry a leading
 	// "+"/"-"/" " marker, so insertion/deletion counting and the binary
@@ -74,18 +142,10 @@ func ParseDiffText(ctx context.Context, diffText string, repoDir string, ref str
 	// like "++i" renders as "+++i" and still counts as an insertion.
 	inHunk := false
 
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-
-	for _, line := range lines {
+	for raw := range strings.SplitSeq(diffText, "\n") {
+		line := strings.TrimSuffix(raw, "\r")
 		if oldPath, newPath, ok := parseDiffHeaderLine(line); ok {
-			// Flush previous diff
-			if current != nil {
-				current.Diff = strings.TrimSuffix(buf.String(), "\n")
-				finalizeDiff(ctx, current, repoDir, ref, runner)
-				diffs = append(diffs, *current)
-				buf.Reset()
-			}
+			flush()
 			current = &model.Diff{
 				OldPath: oldPath,
 				NewPath: newPath,
@@ -108,10 +168,16 @@ func ParseDiffText(ctx context.Context, diffText string, repoDir string, ref str
 			current.IsBinary = true
 		// Extended header lines (unambiguous: content lines always carry a
 		// leading "+", "-" or " " prefix, so a bare prefix match is safe).
+		case !inHunk && strings.HasPrefix(line, "old mode "):
+			current.OldMode = strings.Clone(strings.TrimPrefix(line, "old mode "))
+		case !inHunk && strings.HasPrefix(line, "new mode "):
+			current.NewMode = strings.Clone(strings.TrimPrefix(line, "new mode "))
 		case strings.HasPrefix(line, "new file mode "):
 			current.IsNew = true
+			current.NewMode = strings.Clone(strings.TrimPrefix(line, "new file mode "))
 		case strings.HasPrefix(line, "deleted file mode "):
 			current.IsDeleted = true
+			current.OldMode = strings.Clone(strings.TrimPrefix(line, "deleted file mode "))
 		case strings.HasPrefix(line, "rename from "):
 			// Authoritative old path for renames; more reliable than the
 			// "diff --git" header when paths contain spaces.
@@ -120,6 +186,10 @@ func ParseDiffText(ctx context.Context, diffText string, repoDir string, ref str
 		case strings.HasPrefix(line, "rename to "):
 			current.NewPath = unquoteRenamePath(strings.TrimPrefix(line, "rename to "))
 			current.IsRenamed = true
+		case !inHunk && strings.HasPrefix(line, "copy from "):
+			current.OldPath = unquoteRenamePath(strings.TrimPrefix(line, "copy from "))
+		case !inHunk && strings.HasPrefix(line, "copy to "):
+			current.NewPath = unquoteRenamePath(strings.TrimPrefix(line, "copy to "))
 		// git emits "--- /dev/null" / "+++ /dev/null" without a/ b/ prefixes.
 		// Guarded by inHunk: inside a hunk the same strings can be content
 		// (e.g. an added line "++ /dev/null").
@@ -136,14 +206,10 @@ func ParseDiffText(ctx context.Context, diffText string, repoDir string, ref str
 		buf.WriteString("\n")
 	}
 
-	// Flush last diff
-	if current != nil {
-		current.Diff = strings.TrimSuffix(buf.String(), "\n")
-		finalizeDiff(ctx, current, repoDir, ref, runner)
-		diffs = append(diffs, *current)
-	}
+	buf.WriteString(trailingLines)
+	flush()
 
-	return diffs, nil
+	return diffs
 }
 
 // finalizeDiff reads the new file content. When ref is non-empty it uses

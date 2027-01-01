@@ -34,6 +34,8 @@ The bot only needs to read changes and comment on them. In the project's (or `Al
 
 Copy `post_review.py` into your repository (or fetch it in the job) and wire it into your Jenkins job — see the [`Jenkinsfile`](Jenkinsfile) in this directory. Store `GERRIT_HTTP_USER` / `GERRIT_HTTP_PASSWORD` as Jenkins credentials, plus the LLM API token for the review step itself. `ocr` resolves `OCR_LLM_URL` / `OCR_LLM_TOKEN` / `OCR_LLM_MODEL` directly from the environment — no `ocr config set` needed, so the token is never written to disk on a shared agent.
 
+The example pins OCR `1.14.0`, which does not read `OCR_LANGUAGE`. To select a language with that version, run `ocr config set language Japanese` before `ocr review`. This saves the language for subsequent reviews that use the same config file. With a CLI version that supports `OCR_LANGUAGE`, leave `language` unset or empty in the file and set the environment variable instead.
+
 ## Configuration Reference
 
 Every value can be passed via flag or environment variable; **flags override the environment**. Run `python3 post_review.py -h` for the same list.
@@ -103,6 +105,7 @@ python3 post_review.py /tmp/r.json --dry-run     # or: --input /tmp/r.json
 - **Native fix suggestions and label voting** — intentional future options. `fix_suggestions` (Gerrit's native apply-a-fix) is experiment-gated in Gerrit 3.10+ and needs character-level ranges this example does not carry, so suggested code is emitted under a `**Suggestion:**` heading in a plain fenced code block, which renders portably on any Gerrit version. Label voting (Code-Review ±1) is likewise left out of v1 — see **Label voting** below.
 - **Label voting** — deliberately not in v1: the script comments, it does not vote. Teams that want gating can add one line to the ReviewInput in `build_review_input`: `"labels": {"Code-Review": -1}` (and grant the bot the label permission).
 - **Revision race** — always pass the trigger-injected revision SHA (`GERRIT_PATCHSET_REVISION`). The `current` default is for manual runs: if a new patchset lands mid-pipeline, `current` would retarget the comments onto code the review never saw.
+- **Failed or partial reviews**: `Jenkinsfile` posts `result.json` to Gerrit even when `ocr review` exits non-zero, then fails the build. When `status` is `"failed"` or `"partial"`, the summary starts with a warning sign followed by `OpenCodeReview (status)` and never falls back to `Looks good to me` (empty or all-clear `message` text is replaced by an explicit status note). Any findings found before the run became incomplete are still posted as inline comments, listed below that warning so skipped or failed files are visible (mirroring `gitlab_ci`'s status heading above findings). Runs with status `"complete"` or `"skipped"`, or without a status field, keep their existing summary text.
 - **Exit codes** — `0` on success (HTTP 409 change-closed is tolerated and also exits 0); `1` when the input JSON is unreadable or unparsable; `2` on configuration or HTTP errors, so the CI step fails visibly. The 409 handling is defensive: modern Gerrit (verified on 3.14) accepts label-free reviews even on abandoned changes, so it matters mainly for older/stricter servers.
 
 ## Tests

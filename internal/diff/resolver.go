@@ -4,6 +4,7 @@
 package diff
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/alibaba/open-code-review/internal/model"
@@ -17,7 +18,6 @@ func ResolveLineNumbers(comments []model.LlmComment, diffs []model.Diff) []model
 		return comments
 	}
 
-	// Build lookup: newPath -> *Diff
 	diffByPath := make(map[string]*model.Diff, len(diffs))
 	for i := range diffs {
 		d := &diffs[i]
@@ -29,29 +29,11 @@ func ResolveLineNumbers(comments []model.LlmComment, diffs []model.Diff) []model
 		}
 	}
 
-	result := make([]model.LlmComment, len(comments))
-	copy(result, comments)
-
+	result := slices.Clone(comments)
 	for i := range result {
-		cm := &result[i]
-		if cm.StartLine > 0 || cm.EndLine > 0 {
-			continue
+		if d := diffByPath[result[i].Path]; d != nil {
+			ResolveComment(&result[i], d)
 		}
-		if cm.ExistingCode == "" {
-			continue
-		}
-		d, ok := diffByPath[cm.Path]
-		if !ok {
-			continue
-		}
-
-		// Primary: try matching from deleted/context lines in diff hunks
-		if resolveFromHunk(d, cm) {
-			continue
-		}
-
-		// Fallback: scan the new file content for consecutive matches
-		resolveFromFileContent(d, cm)
 	}
 
 	return result
@@ -63,79 +45,62 @@ func ResolveComment(cm *model.LlmComment, d *model.Diff) bool {
 	if cm.StartLine > 0 || cm.EndLine > 0 {
 		return true
 	}
-	if cm.ExistingCode == "" {
-		return false
-	}
-	if resolveFromHunk(d, cm) {
-		return true
-	}
-	return resolveFromFileContent(d, cm)
+	return newExcerpt(cm.ExistingCode).resolve(cm, d)
 }
 
-// RelocateAcrossFiles handles the comment whose ExistingCode belongs to a
-// different file than the one it was filed against.
-//
-// The reviewing Agent reads related files through file_read_diff, so it can
-// describe code from a file other than the one under review and still file the
-// comment against the file under review — typically a declaration/implementation
-// split, where the comment lands on the header and its code lives in the source
-// file. ResolveComment then fails, and the LLM re-location that follows is given
-// only the wrong file's diff and a prompt that demands a code block back, so it
-// answers with whatever token in that diff looks closest. That overwrites the
-// one piece of evidence pointing at the real code, and the comment ends up
-// looking located while pointing at an unrelated line.
-//
-// So this runs first, and without a model: ExistingCode is a verbatim excerpt,
-// which makes finding its true home plain string matching over the diffs that
-// are already in memory. On a unique hit the comment is re-filed — Path,
-// StartLine and EndLine all move together — and it returns that path.
-//
-// Zero hits and multiple hits both decline, leaving cm untouched: the same
-// boilerplate can legitimately appear in several files, and guessing between
-// them would trade one wrong location for another. Callers should treat a
-// false return as "still unlocated" rather than as an error.
-//
-// cm.Path is skipped because its own file has already been tried, and probing
-// happens on a copy so a failed candidate cannot leave line numbers behind.
+// RelocateAcrossFiles moves a comment and its line range only when exactly
+// one other file matches ExistingCode. Missing or ambiguous matches leave cm
+// untouched. Try this after resolving cm.Path but before asking the model to
+// relocate: a guess based on the wrong file can overwrite the original excerpt.
 func RelocateAcrossFiles(cm *model.LlmComment, diffs []model.Diff) (string, bool) {
 	if cm == nil || cm.ExistingCode == "" || len(diffs) == 0 {
 		return "", false
 	}
 
-	type hit struct {
-		path       string
-		start, end int
-	}
-	var hits []hit
-
+	target := newExcerpt(cm.ExistingCode)
+	var match model.LlmComment
+	found := false
 	for i := range diffs {
 		d := &diffs[i]
-		if d.NewPath == cm.Path || d.OldPath == cm.Path {
+		if cm.Path != "" && (d.NewPath == cm.Path || d.OldPath == cm.Path) {
 			continue
 		}
-		probe := *cm
-		probe.StartLine, probe.EndLine = 0, 0
-		if !ResolveComment(&probe, d) {
+		var probe model.LlmComment
+		if !target.resolve(&probe, d) {
 			continue
 		}
-		path := d.NewPath
-		if path == "" {
-			path = d.OldPath
-		}
-		hits = append(hits, hit{path: path, start: probe.StartLine, end: probe.EndLine})
-		if len(hits) > 1 {
-			// Ambiguous already; no verdict can come from looking further.
+		if found {
 			return "", false
 		}
+		found = true
+		match = probe
+		match.Path = d.NewPath
+		if match.Path == "" {
+			match.Path = d.OldPath
+		}
 	}
-
-	if len(hits) != 1 {
+	if !found {
 		return "", false
 	}
-	cm.Path = hits[0].path
-	cm.StartLine = hits[0].start
-	cm.EndLine = hits[0].end
-	return hits[0].path, true
+	cm.Path, cm.StartLine, cm.EndLine = match.Path, match.StartLine, match.EndLine
+	return cm.Path, true
+}
+
+type excerpt struct {
+	lines     []string
+	prefix    []int
+	positions []int
+}
+
+func newExcerpt(code string) *excerpt {
+	return &excerpt{lines: splitAndNormalize(code)}
+}
+
+func (e *excerpt) resolve(cm *model.LlmComment, d *model.Diff) bool {
+	if len(e.lines) == 0 {
+		return false
+	}
+	return (d.Diff != "" && resolveFromHunk(d, cm, e.lines)) || e.resolveFromFileContent(d.NewFileContent, cm)
 }
 
 // indexedLine pairs a normalized line with its absolute file line number.
@@ -144,73 +109,51 @@ type indexedLine struct {
 	content string
 }
 
-// resolveFromHunk tries to find startLine/endLine by matching ExistingCode
-// against hunk lines. It tries the new-side first (context + added lines →
-// new-file line numbers), then falls back to old-side (context + deleted →
-// old-file line numbers).
-func resolveFromHunk(d *model.Diff, cm *model.LlmComment) bool {
+// An exact new-side hit in any hunk beats a blank-tolerant match. Save
+// the first relaxed match while the normalized new side is still available.
+// Deleted lines are a last resort and never skip blanks.
+func resolveFromHunk(d *model.Diff, cm *model.LlmComment, target []string) bool {
 	hunks := ParseHunks(d.Diff)
-	if len(hunks) == 0 {
-		return false
-	}
-
-	targetLines := splitAndNormalize(cm.ExistingCode)
-	if len(targetLines) == 0 {
-		return false
-	}
-
+	var start, end int
+	var relaxed bool
 	for i := range hunks {
-		newSide := extractSideLines(&hunks[i], true)
-		if start, end, ok := matchConsecutive(newSide, targetLines); ok {
-			cm.StartLine = start
-			cm.EndLine = end
+		lines := extractSideLines(&hunks[i], true)
+		if first, last, ok := matchConsecutive(lines, target); ok {
+			cm.StartLine, cm.EndLine = first, last
+			return true
+		}
+		if !relaxed && len(target) > 1 {
+			compact := slices.DeleteFunc(lines, func(l indexedLine) bool { return l.content == "" })
+			if len(compact) != len(lines) {
+				start, end, relaxed = matchConsecutive(compact, target)
+			}
+		}
+	}
+	if relaxed {
+		cm.StartLine, cm.EndLine = start, end
+		return true
+	}
+	for i := range hunks {
+		if first, last, ok := matchConsecutive(extractSideLines(&hunks[i], false), target); ok {
+			cm.StartLine, cm.EndLine = first, last
 			return true
 		}
 	}
-
-	for i := range hunks {
-		oldSide := extractSideLines(&hunks[i], false)
-		if start, end, ok := matchConsecutive(oldSide, targetLines); ok {
-			cm.StartLine = start
-			cm.EndLine = end
-			return true
-		}
-	}
-
 	return false
 }
 
-// extractSideLines extracts one side of the diff from a hunk.
-// When newSide is true, returns context+added lines with new-file line numbers.
-// When newSide is false, returns context+deleted lines with old-file line numbers.
 func extractSideLines(hunk *Hunk, newSide bool) []indexedLine {
-	var result []indexedLine
-	oldLine := hunk.OldStart
-	newLine := hunk.NewStart
-
+	first, skip, count := hunk.OldStart, HunkAdded, hunk.OldCount
+	if newSide {
+		first, skip, count = hunk.NewStart, HunkDeleted, hunk.NewCount
+	}
+	lines := make([]indexedLine, 0, min(count, len(hunk.Lines)))
 	for _, l := range hunk.Lines {
-		switch l.Type {
-		case HunkContext:
-			if newSide {
-				result = append(result, indexedLine{newLine, normalizeLine(l.Content)})
-			} else {
-				result = append(result, indexedLine{oldLine, normalizeLine(l.Content)})
-			}
-			oldLine++
-			newLine++
-		case HunkAdded:
-			if newSide {
-				result = append(result, indexedLine{newLine, normalizeLine(l.Content)})
-			}
-			newLine++
-		case HunkDeleted:
-			if !newSide {
-				result = append(result, indexedLine{oldLine, normalizeLine(l.Content)})
-			}
-			oldLine++
+		if l.Type != skip {
+			lines = append(lines, indexedLine{first + len(lines), normalizeLine(l.Content)})
 		}
 	}
-	return result
+	return lines
 }
 
 // matchConsecutive scans sideLines for a consecutive run matching all targetLines.
@@ -233,60 +176,55 @@ func matchConsecutive(sideLines []indexedLine, targetLines []string) (startLine,
 	return 0, 0, false
 }
 
-// resolveFromFileContent scans the new file content line-by-line for consecutive
-// matches of the normalized existing_code.
-func resolveFromFileContent(d *model.Diff, cm *model.LlmComment) bool {
-	if d.NewFileContent == "" {
+// The prefix table lets overlapping excerpts match in one pass. Keep only
+// the last excerpt-sized window of physical line numbers: blank lines do
+// not participate in the match but still count toward the reported range.
+func (e *excerpt) resolveFromFileContent(content string, cm *model.LlmComment) bool {
+	if content == "" {
 		return false
 	}
-
-	fileLines := strings.Split(d.NewFileContent, "\n")
-	targetLines := splitAndNormalize(cm.ExistingCode)
-	if len(targetLines) == 0 {
-		return false
+	if e.prefix == nil {
+		e.prefix = make([]int, len(e.lines))
+		for i := 1; i < len(e.lines); i++ {
+			e.prefix[i] = e.advance(e.prefix[i-1], e.lines[i])
+		}
+		e.positions = make([]int, len(e.lines))
 	}
-
-	// Normalize file lines the same way as target: skip blanks so that
-	// blank lines in the source don't break the sliding-window match.
-	// "Consecutive" here means adjacent non-blank lines.
-	normalizedFileLines := make([]string, 0, len(fileLines))
-	fileLineNums := make([]int, 0, len(fileLines))
-	for i, line := range fileLines {
-		n := normalizeLine(strings.TrimRight(line, "\r"))
-		if n == "" {
+	line, next, matched := 0, 0, 0
+	for raw := range strings.SplitSeq(content, "\n") {
+		line++
+		text := normalizeLine(raw)
+		if text == "" {
 			continue
 		}
-		normalizedFileLines = append(normalizedFileLines, n)
-		fileLineNums = append(fileLineNums, i+1)
-	}
-
-	if len(normalizedFileLines) < len(targetLines) {
-		return false
-	}
-
-	for i := 0; i <= len(normalizedFileLines)-len(targetLines); i++ {
-		matched := true
-		for j, target := range targetLines {
-			if normalizedFileLines[i+j] != target {
-				matched = false
-				break
-			}
+		e.positions[next] = line
+		next++
+		if next == len(e.positions) {
+			next = 0
 		}
-		if matched {
-			cm.StartLine = fileLineNums[i]
-			cm.EndLine = fileLineNums[i+len(targetLines)-1]
+		matched = e.advance(matched, text)
+		if matched == len(e.lines) {
+			cm.StartLine, cm.EndLine = e.positions[next], line
 			return true
 		}
 	}
-
 	return false
+}
+
+func (e *excerpt) advance(matched int, line string) int {
+	for matched > 0 && e.lines[matched] != line {
+		matched = e.prefix[matched-1]
+	}
+	if e.lines[matched] == line {
+		matched++
+	}
+	return matched
 }
 
 // splitAndNormalize splits code text into lines and normalizes each one.
 func splitAndNormalize(code string) []string {
-	raw := strings.Split(code, "\n")
-	result := make([]string, 0, len(raw))
-	for _, line := range raw {
+	var result []string
+	for line := range strings.SplitSeq(code, "\n") {
 		n := normalizeLine(line)
 		if n == "" {
 			continue

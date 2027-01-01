@@ -17,12 +17,35 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/toolsconfig"
 	"github.com/alibaba/open-code-review/internal/diff"
 	"github.com/alibaba/open-code-review/internal/llm"
-	"github.com/alibaba/open-code-review/internal/llmloop"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/reviewtask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/tool"
 )
+
+func TestComparisonPlanningReferences(test *testing.T) {
+	entries, err := toolsconfig.LoadDefault()
+	if err != nil {
+		test.Fatal(err)
+	}
+	base, err := toolsconfig.Resolve(entries, []string{"code_search", "file_read", "file_read_diff", "file_find"})
+	if err != nil {
+		test.Fatal(err)
+	}
+	before := formatToolDefs(base)
+	derived, err := toolsconfig.WithComparisonSides(base)
+	if err != nil {
+		test.Fatal(err)
+	}
+	text := formatToolDefs(derived)
+	if strings.Count(text, "  - side:") != 3 || strings.Contains(text, "side: The side of the current comparison to access. Defaults to new. Paths and line numbers belong to the selected side. (required)") {
+		test.Fatalf("incorrect planning parameters: %s", text)
+	}
+	if strings.Contains(before, "  - side:") || formatToolDefs(base) != before {
+		test.Fatal("comparison planning contaminated current-only references")
+	}
+}
 
 type fakeAgentClient struct {
 	responses []*llm.ChatResponse
@@ -576,56 +599,6 @@ func TestFormatToolDefs(t *testing.T) {
 	})
 }
 
-func TestBuildToolDefs(t *testing.T) {
-	funcDef := json.RawMessage(`{"name":"test_tool","description":"a tool","parameters":{}}`)
-
-	entries := []toolsconfig.ToolConfigEntry{
-		{Name: "plan_only", PlanTask: true, MainTask: false, Definition: funcDef},
-		{Name: "main_only", PlanTask: false, MainTask: true, Definition: funcDef},
-		{Name: "both", PlanTask: true, MainTask: true, Definition: funcDef},
-		{Name: "neither", PlanTask: false, MainTask: false, Definition: funcDef},
-	}
-
-	t.Run("planOnly=true returns plan_task tools", func(t *testing.T) {
-		defs := BuildToolDefs(entries, true)
-		if len(defs) != 2 {
-			t.Fatalf("expected 2 defs, got %d", len(defs))
-		}
-		names := make(map[string]bool)
-		for _, d := range defs {
-			names[d.Function.Name] = true
-		}
-		if !names["test_tool"] {
-			t.Error("expected test_tool in plan defs")
-		}
-	})
-
-	t.Run("planOnly=false returns main_task tools", func(t *testing.T) {
-		defs := BuildToolDefs(entries, false)
-		if len(defs) != 2 {
-			t.Fatalf("expected 2 defs, got %d", len(defs))
-		}
-	})
-
-	t.Run("invalid definition JSON is skipped", func(t *testing.T) {
-		bad := []toolsconfig.ToolConfigEntry{
-			{Name: "bad", PlanTask: true, MainTask: true, Definition: json.RawMessage(`{invalid}`)},
-			{Name: "good", PlanTask: true, MainTask: true, Definition: funcDef},
-		}
-		defs := BuildToolDefs(bad, true)
-		if len(defs) != 1 {
-			t.Fatalf("expected 1 def (bad skipped), got %d", len(defs))
-		}
-	})
-
-	t.Run("empty entries returns nil", func(t *testing.T) {
-		defs := BuildToolDefs(nil, true)
-		if defs != nil {
-			t.Errorf("expected nil, got %v", defs)
-		}
-	})
-}
-
 // selectionReasons indexes a selection pass by path so the tests can assert on
 // the decision the run and `--preview` now share.
 func selectionReasons(decisions []fileDecision) map[string]ExcludeReason {
@@ -845,6 +818,55 @@ func TestApplyResumeReusesCompletedItemsAcrossModels(t *testing.T) {
 	}
 }
 
+func TestApplyResumeWorkspaceReusesCompletedItems(t *testing.T) {
+	diffs := []model.Diff{
+		{OldPath: "a.go", NewPath: "a.go", Diff: "+a", Insertions: 1},
+		{OldPath: "b.go", NewPath: "b.go", Diff: "+b", Insertions: 1},
+	}
+	fp := reviewItemFingerprint(session.ReviewModeWorkspace, diffs[0])
+	resume := &session.ResumeState{
+		SessionID:  "old-workspace-session",
+		Model:      "openai-model",
+		ReviewMode: session.ReviewModeWorkspace,
+		Items: map[string]session.ResumeItem{
+			fp: {
+				FilePath:    "a.go",
+				OldPath:     "a.go",
+				NewPath:     "a.go",
+				Fingerprint: fp,
+				Comments: []model.LlmComment{{
+					Path:    "a.go",
+					Content: "cached workspace comment",
+				}},
+			},
+		},
+		Manifest: &session.RunManifest{
+			Coverage: session.Coverage{Completed: []session.CoverageItem{{ItemID: fp, Fingerprint: fp}}},
+		},
+	}
+	collector := tool.NewCommentCollector()
+	sess := session.New(t.TempDir(), "feature", "openai-model", session.SessionOptions{
+		ReviewMode:  session.ReviewModeWorkspace,
+		ResumedFrom: "old-workspace-session",
+	})
+	defer sess.Finalize()
+	a := New(Args{
+		ReviewMode:       session.ReviewModeWorkspace,
+		Model:            "openai-model",
+		CommentCollector: collector,
+		Resume:           resume,
+		Session:          sess,
+	})
+
+	toDispatch := a.applyResume(diffs)
+	if len(toDispatch) != 1 || toDispatch[0].NewPath != "b.go" {
+		t.Fatalf("toDispatch = %+v, want only b.go", toDispatch)
+	}
+	if comments := collector.Comments(); len(comments) != 1 || comments[0].Content != "cached workspace comment" {
+		t.Fatalf("comments = %+v", comments)
+	}
+}
+
 // TestAgentGettersNil covers the defensive early returns in the accessor
 // methods when the agent (or its session) was never fully constructed, so
 // callers never advertise a resume target that does not exist.
@@ -900,6 +922,91 @@ func TestSummarizeSelection(t *testing.T) {
 	}
 }
 
+func TestFormatDiffEntry(t *testing.T) {
+	for _, tc := range []struct {
+		diff model.Diff
+		want string
+	}{
+		{model.Diff{NewPath: "build.sh", OldMode: "100755", NewMode: "100644", Insertions: 3, Deletions: 1},
+			"MODIFIED   build.sh (+3/-1) [mode: 100755 -> 100644]"},
+		{model.Diff{NewPath: "same.sh", OldMode: "100644", NewMode: "100644"}, "MODIFIED   same.sh (+0/-0)"},
+		{model.Diff{NewPath: "partial.sh", OldMode: "100755"}, "MODIFIED   partial.sh (+0/-0)"},
+		{model.Diff{OldPath: "source.go", NewPath: "copy.go"}, "MODIFIED   copy.go (+0/-0)"},
+		{model.Diff{NewPath: "moved.go", IsRenamed: true}, "RENAMED   moved.go (+0/-0)"},
+		{model.Diff{OldPath: "old\nname.go", NewPath: "new\rname.go", IsRenamed: true},
+			`RENAMED   "old\nname.go" -> "new\rname.go" (+0/-0)`},
+		{model.Diff{OldPath: "gone.go", NewPath: "/dev/null", IsDeleted: true}, "DELETED   gone.go (+0/-0)"},
+	} {
+		if got := formatDiffEntry(tc.diff); got != tc.want {
+			t.Errorf("formatDiffEntry(%+v) = %q, want %q", tc.diff, got, tc.want)
+		}
+	}
+}
+
+func TestDefaultReviewFileSummaries(t *testing.T) {
+	tpl, err := template.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := FileGroup{Diffs: []model.Diff{
+		{OldPath: "main.go", NewPath: "main.go", Diff: "+start()", Insertions: 100},
+		{OldPath: "old/member.go", NewPath: "member.go", IsRenamed: true},
+	}}
+	others := diff.ParsePatch(`diff --git a/old/foo.go b/pkg/foo.go
+similarity index 100%
+rename from old/foo.go
+rename to pkg/foo.go
+diff --git a/old/run.sh b/bin/run.sh
+old mode 100644
+new mode 100755
+similarity index 80%
+rename from old/run.sh
+rename to bin/run.sh
+--- a/old/run.sh
++++ b/bin/run.sh
+@@ -1 +1,2 @@
+-echo old
++echo new
++exit 0
+diff --git a/build.sh b/build.sh
+old mode 100755
+new mode 100644
+diff --git a/empty.go b/empty.go
+new file mode 100644
+diff --git a/blank.go b/blank.go
+new file mode 100644
+--- /dev/null
++++ b/blank.go
+@@ -0,0 +1 @@
++
+diff --git a/gone.go b/gone.go
+deleted file mode 100644
+diff --git a/image.bin b/image.bin
+new file mode 100644
+Binary files /dev/null and b/image.bin differ
+`)
+	spy := &promptSpy{}
+	a := newManifestFlowAgentWithClient(t, slices.Concat(group.Diffs, others), nil, spy)
+	a.args.Template = *tpl
+	completed, _, err := a.executeGroupSubtask(t.Context(), group)
+	if err != nil || !completed || len(spy.prompts) != 2 {
+		t.Fatalf("expected plan and main requests: completed=%t err=%v prompts=%d", completed, err, len(spy.prompts))
+	}
+	const want = `RENAMED   old/foo.go -> pkg/foo.go (+0/-0)
+RENAMED   old/run.sh -> bin/run.sh (+2/-1) [mode: 100644 -> 100755]
+MODIFIED   build.sh (+0/-0) [mode: 100755 -> 100644]
+ADDED   empty.go (+0/-0)
+ADDED   blank.go (+1/-0)
+DELETED   gone.go (+0/-0)`
+	for i, task := range []string{"plan", "main"} {
+		_, rest, _ := strings.Cut(spy.prompts[i], "<other_changed_files>\n")
+		got, _, ok := strings.Cut(rest, "\n</other_changed_files>")
+		if !ok || got != want {
+			t.Errorf("%s other_changed_files:\n%s\nwant:\n%s", task, got, want)
+		}
+	}
+}
+
 func TestBuildChangeFilesExceptGroup(t *testing.T) {
 	a := New(Args{})
 	a.diffs = []model.Diff{
@@ -947,7 +1054,7 @@ func TestBuildChangeFilesExceptGroup(t *testing.T) {
 	for _, want := range []string{
 		"ADDED   helper.go (+12/-0)",
 		"DELETED   removed.go (+0/-30)",
-		"RENAMED   renamed.go (+5/-5)",
+		"RENAMED   old_name.go -> renamed.go (+5/-5)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output missing %q", want)
@@ -1168,7 +1275,7 @@ func TestDispatchSubtasks_MainTaskWithoutTaskDoneIsNotReusableCheckpoint(t *test
 	var limitWarnings, subtaskErrors []AgentWarning
 	for _, w := range a.Warnings() {
 		switch w.Type {
-		case llmloop.WarningReviewLimitReached:
+		case reviewtask.WarningReviewLimitReached:
 			limitWarnings = append(limitWarnings, w)
 		case "subtask_error":
 			subtaskErrors = append(subtaskErrors, w)
@@ -1216,6 +1323,7 @@ func TestDispatchSubtasks_IncompleteMainTaskMarksPartialFailure(t *testing.T) {
 		},
 	}}
 	a := New(Args{
+		MainToolDefs:   []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
 		From:           "main",
 		To:             "feature",
 		LLMClient:      client,
@@ -1289,8 +1397,9 @@ func TestAgent_TokenAccumulation(t *testing.T) {
 	}}
 
 	a := New(Args{
-		LLMClient: client,
-		Model:     "fake",
+		MainToolDefs: []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
+		LLMClient:    client,
+		Model:        "fake",
 		Template: template.Template{
 			MaxTokens:           100000,
 			MaxToolRequestTimes: 10,

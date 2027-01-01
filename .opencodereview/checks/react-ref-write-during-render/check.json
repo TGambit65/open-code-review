@@ -1,0 +1,6 @@
+{
+  "kind": "pattern",
+  "message": "This ref is changed while the component renders. Change it in an effect or an event handler.",
+  "paths": ["**/*.{js,jsx,ts,tsx}"],
+  "exclude": ["**/dist/**", "**/node_modules/**"]
+}

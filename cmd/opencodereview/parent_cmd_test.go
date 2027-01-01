@@ -23,6 +23,7 @@ func TestParentCommands_UnknownSubcommand(t *testing.T) {
 		{"delegate alias", []string{"d", "bogus"}, "unknown command"},
 		{"llm", []string{"llm", "bogus"}, "unknown command"},
 		{"rules", []string{"rules", "bogus"}, "unknown command"},
+		{"checks", []string{"checks", "bogus"}, "unknown command"},
 	}
 
 	for _, tt := range tests {

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Scanner-only bounded Git projection of approved original snapshot records.
 
 Never give this object to the model broker. It contains original bytes. Synthetic

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Plans compose exact prior disabled plans, never processes or callbacks."""
 from ocr_security.common import Refusal, canonical, digest, sha
 from ocr_security_adapters.boundary import Plan

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Current independent receipt accounting, explicitly short of native acceptance."""
 from ocr_security.common import Refusal, canonical, digest, fields, sha, text, utc
 from ocr_security_gate.contracts import pinned, timestamp

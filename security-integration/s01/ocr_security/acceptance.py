@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Independent qualification evidence never implies target clearance."""
 
 from .common import STAGES, Refusal, fields, sha, text, utc

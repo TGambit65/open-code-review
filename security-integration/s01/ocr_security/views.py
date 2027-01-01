@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Materialize model bytes before any model-facing request can be served."""
 
 from dataclasses import dataclass

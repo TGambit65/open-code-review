@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Authored offline binding regressions. No native execution or file reads."""
 
 from dataclasses import replace

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Explicit external authority. Callers, not candidate data, supply trust roots."""
 
 import os

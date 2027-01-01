@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Rollback retains failures and cannot re-enable raw model access."""
 
 import copy

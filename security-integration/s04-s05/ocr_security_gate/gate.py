@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Fail-closed evaluation of independently pinned evidence, never activation."""
 from ocr_security.common import Refusal, canonical, digest, fields, sha, text, utc
 from .contracts import ADAPTERS, subject, bind_policy, pinned, timestamp

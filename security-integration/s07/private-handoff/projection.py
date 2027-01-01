@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
+
 """Detached private projection of fictional status records, not authority."""
 
 from dataclasses import dataclass

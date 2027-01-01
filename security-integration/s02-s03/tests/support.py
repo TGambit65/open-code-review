@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Pure in-memory synthetic data. No filesystem selection or native authorization."""
 
 from datetime import datetime, timezone

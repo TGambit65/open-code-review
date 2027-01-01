@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Exactly-one consolidated review intent; no review client or repository mutation."""
 from ocr_security.common import Refusal, canonical, digest, fields, git_id, sha, text
 from .contracts import sequence, choice, unique

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Validate external policy intent without loading candidate configuration.
 
 Effective-policy receipts describe a required isolated layout, not proof that

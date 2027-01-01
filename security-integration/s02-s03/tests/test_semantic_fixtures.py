@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Authored, unrun data/contract tests; no native or semantic review execution."""
 import hashlib
 import json

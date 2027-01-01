@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Exact, conservative grouping. Independent confirmations are never discarded."""
 from ocr_security.common import Refusal, canonical, digest, fields, sha, utc
 from .contracts import pinned, timestamp, sequence, choice, SEVERITIES

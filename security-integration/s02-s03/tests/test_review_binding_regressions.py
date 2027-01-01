@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Proposed data-only regressions. Authored, not executed or qualified."""
 import unittest
 from dataclasses import replace

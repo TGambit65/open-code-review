@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Explicit public projection and inert local formats. No file writes or uploads."""
 from dataclasses import dataclass
 import html

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Authored virtual layout fixtures. No native Git, mount or process operation."""
 import unittest
 from dataclasses import replace

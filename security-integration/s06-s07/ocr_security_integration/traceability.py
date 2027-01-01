@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Account for original obligations without turning locators into coverage."""
 from ocr_security.common import Refusal, digest, fields, sha, text
 from ocr_security_adapters.data import bounded_json, choice, sequence

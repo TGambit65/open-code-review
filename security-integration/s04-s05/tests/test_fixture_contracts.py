@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Actual paired fixture bytes, not prose-only scenarios. No native execution."""
 import json
 from pathlib import Path

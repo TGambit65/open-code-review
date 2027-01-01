@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Exact external asset declarations; this module never acquires an asset.
 
 A declaration is not installation, binary verification, licensing advice or

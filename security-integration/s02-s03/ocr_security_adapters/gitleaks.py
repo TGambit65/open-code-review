@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Gitleaks CLI, not its Action. No credential validation or native activation."""
 
 from ocr_security.common import Refusal, fields, integer

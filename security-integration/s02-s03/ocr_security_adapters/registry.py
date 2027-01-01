@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Explicit disabled registrations. Importing these adapters changes no settings."""
 
 from .boundary import disabled_result, execute

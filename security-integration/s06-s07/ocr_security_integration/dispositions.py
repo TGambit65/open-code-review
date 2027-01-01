@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Bounded proposed decisions are documentation, never adoption authority."""
 from dataclasses import dataclass
 from ocr_security.common import Refusal, canonical, digest, fields, sha, git_id, text

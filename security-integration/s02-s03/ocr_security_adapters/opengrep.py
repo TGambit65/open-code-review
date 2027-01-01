@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Pinned local-rule Opengrep plans and bounded private normalization."""
 
 from ocr_security.common import Refusal, fields, integer

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Construct a synthetic Git view from sanitized bytes without invoking Git.
 
 This is a virtual file map for a future qualified runner, not a host filesystem

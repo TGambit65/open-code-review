@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Pinned OCR preview/rule plans and strict schema handling; no native execution."""
 
 from ocr_security.common import Refusal, fields, integer, text

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Fixture expectations are not target policy and never grant execution authority."""
 from ocr_security.common import Refusal, canonical, digest, fields, sha
 from .contracts import choice, unique

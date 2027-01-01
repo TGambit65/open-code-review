@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Whole-PR distinct-path budgeting; source preservation never waits for filler."""
 from ocr_security.common import Refusal, relative_path
 from .contracts import sequence, choice

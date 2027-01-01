@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Function-only end-to-end fixtures. No native detector or real authority runs."""
 import json
 import unittest

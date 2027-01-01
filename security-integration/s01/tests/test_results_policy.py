@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Failure and authority fixtures; no scanner or provider invocation."""
 
 import copy

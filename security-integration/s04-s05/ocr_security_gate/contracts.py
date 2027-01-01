@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Bounded, versioned inert contracts; all original native boundaries remain held."""
 from dataclasses import dataclass
 from datetime import datetime, timezone

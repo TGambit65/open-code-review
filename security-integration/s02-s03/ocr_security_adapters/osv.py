@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Explicit preloaded offline OSV lockfile plans. No fix or package execution."""
 
 from dataclasses import dataclass

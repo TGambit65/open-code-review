@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Fixed Linux x86_64 classic-BPF profile, independently pinned outside source."""
 
 import struct

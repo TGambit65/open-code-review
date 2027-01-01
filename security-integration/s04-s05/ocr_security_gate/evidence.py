@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Private bounded ingestion. Evidence does not become public by parsing it."""
 from dataclasses import dataclass
 from ocr_security.common import Refusal, canonical, digest, fields, sha, integer, utc, parse_json

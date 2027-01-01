@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """One fail-closed boundary shared by all provisional native adapters.
 
 This module deliberately has no process, filesystem, network or provider capability.

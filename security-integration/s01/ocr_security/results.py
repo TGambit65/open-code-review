@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Strict private evidence parser. A valid process exit is not a coverage result."""
 
 from .common import (CHANGES, STAGES, STATUSES, Refusal, canonical, fields, git_id,

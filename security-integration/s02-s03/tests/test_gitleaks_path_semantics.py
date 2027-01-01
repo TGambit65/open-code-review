@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Synthetic source contracts only; no native scanner or coverage qualification."""
 from dataclasses import replace
 import re

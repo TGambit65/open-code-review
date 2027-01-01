@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Authored only. No test has been run by the implementation writer."""
 import unittest
 from unittest.mock import patch

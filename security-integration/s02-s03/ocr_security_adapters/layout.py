@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Virtual read-only mount data for a future independently qualified executor.
 
 No directories, sockets, executables, process, or network are accessed here.

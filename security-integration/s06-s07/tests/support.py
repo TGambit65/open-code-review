@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Fictional offline integration inputs. No actual native or authority receipts."""
 from pathlib import Path
 import importlib.util

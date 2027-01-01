@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Synthetic aggregate boundaries only; no native process or real authority."""
 import copy
 import unittest

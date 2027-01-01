@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Only explicit externally pinned, owned, exact-scope decisions may affect findings."""
 from ocr_security.common import Refusal, canonical, digest, fields, sha, text, utc, parse_json
 from ocr_security_adapters.data import bounded_json

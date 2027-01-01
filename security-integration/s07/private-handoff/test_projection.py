@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
+
 """One fictional handoff check; never imports the product."""
 import unittest
 from hashlib import sha256

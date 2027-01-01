@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Synthetic adversarial source fixtures; no model or OCR invocation."""
 import copy
 import unittest

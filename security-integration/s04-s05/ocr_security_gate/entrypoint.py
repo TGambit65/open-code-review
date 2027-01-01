@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """One read-only assessment path. Artifacts are returned in memory, never uploaded."""
 from dataclasses import dataclass
 from ocr_security.common import canonical, digest

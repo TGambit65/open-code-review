@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """The model-facing surface has sanitized data only, no source/Git capability."""
 
 from .common import SURFACES, ModelBundle

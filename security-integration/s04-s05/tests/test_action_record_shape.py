@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Inert, synthetic state records. No external action or approval is performed."""
 import unittest
 from pathlib import Path

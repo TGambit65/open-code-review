@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Freeze only explicitly approved files; never discover Git or a worktree."""
 
 import os

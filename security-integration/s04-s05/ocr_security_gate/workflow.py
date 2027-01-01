@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Root handoff data, not a scheduler, Git client, policy editor or action executor."""
 from dataclasses import dataclass
 from ocr_security.common import Refusal, canonical, digest, fields, sha, git_id, relative_path, text

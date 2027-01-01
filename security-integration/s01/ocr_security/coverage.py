@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Coverage is keyed by content/change identity, not a path-level green flag."""
 
 from dataclasses import dataclass

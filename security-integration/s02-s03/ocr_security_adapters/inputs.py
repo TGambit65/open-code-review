@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Private scanner mount inventory; never expose this map to a model.
 
 Content comes only from an already selected S01 snapshot. No path is opened and

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Read-only model handoffs and whole-content evidence, using only the S01 broker.
 
 No source reader, Git handle, filesystem root, subprocess or provider is exposed.

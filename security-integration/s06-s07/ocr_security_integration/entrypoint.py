@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Compose supplied evidence through the preserved public/private boundary."""
 from dataclasses import dataclass
 from ocr_security.common import Refusal, canonical, digest

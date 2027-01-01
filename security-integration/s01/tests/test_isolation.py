@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Prepare explicit requests, then run only separately adopted synthetic cases."""
 
 import argparse

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Describe only actual source interfaces; registration never enables execution."""
 from ocr_security.common import Refusal, canonical, digest
 

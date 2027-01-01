@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 alibaba/open-code-review Contributors
 """Inert exact-function test: no asset, snapshot, native or scanner execution.
 
 Only inventory acquisition and Refusal are stubs. The mapper/class/constants are

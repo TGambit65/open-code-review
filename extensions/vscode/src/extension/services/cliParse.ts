@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 alibaba/open-code-review Contributors
 
-import { AgentWarning, CliResult, CliRunOptions, LogLine, ReviewComment, ReviewMode } from '@shared/types';
+import { AgentWarning, CliResult, CliRunOptions, CoverageGaps, LogLine, ReviewComment, ReviewMode } from '@shared/types';
 
 export function buildReviewArgs(opts: CliRunOptions): string[] {
   const args: string[] = ['review'];
@@ -40,12 +40,41 @@ interface RawSummary {
   elapsed?: string;
 }
 
+interface RawFile {
+  path: string;
+  state: string;
+  reason?: string;
+  detail?: string;
+}
+
+interface RawFileRecord {
+  complete: boolean;
+  total?: number;
+  partly_reviewed?: number;
+  missed?: number;
+  left_out?: number;
+  not_needed?: number;
+  files?: RawFile[] | null;
+}
+
 interface RawCliResult {
   status: CliStatus;
   comments: RawComment[] | null;
   warnings: AgentWarning[];
   summary?: RawSummary | null;
   message?: string;
+  files?: RawFileRecord | null;
+}
+
+function toGaps(record?: RawFileRecord | null): CoverageGaps | undefined {
+  if (!record || record.complete) return undefined;
+  return {
+    count: (record.missed ?? 0) + (record.partly_reviewed ?? 0),
+    needed: (record.total ?? 0) - (record.not_needed ?? 0) - (record.left_out ?? 0),
+    files: (record.files ?? [])
+      .filter((file) => file.state === 'missed' || file.state === 'partly_reviewed')
+      .map((file) => ({ path: file.path, detail: file.detail || file.reason || '' })),
+  };
 }
 
 function toComment(raw: RawComment): ReviewComment {
@@ -358,6 +387,15 @@ function isValidSummary(summary: unknown): summary is RawSummary {
     (summary.elapsed === undefined || typeof summary.elapsed === 'string');
 }
 
+function isValidFileRecord(record: unknown): record is RawFileRecord {
+  if (!isRecord(record) || typeof record.complete !== 'boolean') return false;
+  return [record.total, record.partly_reviewed, record.missed, record.left_out, record.not_needed]
+    .every((n) => n === undefined || Number.isInteger(n)) &&
+    (record.files == null || (Array.isArray(record.files) && record.files.every((file) =>
+      isRecord(file) && typeof file.path === 'string' && typeof file.state === 'string' &&
+      [file.reason, file.detail].every((s) => s === undefined || typeof s === 'string'))));
+}
+
 function findCliResult(stdout: string): RawCliResult {
   let result: RawCliResult | null = null;
   for (const candidate of jsonCandidates(stdout)) {
@@ -388,6 +426,9 @@ function findCliResult(stdout: string): RawCliResult {
     if (parsed.summary != null && !isValidSummary(parsed.summary)) {
       throw new Error('Invalid review summary in CLI output');
     }
+    if (parsed.files != null && !isValidFileRecord(parsed.files)) {
+      throw new Error('Invalid review file record in CLI output');
+    }
     if (result !== null) throw new Error('Multiple review results in CLI output');
     result = {
       status: parsed.status,
@@ -395,6 +436,7 @@ function findCliResult(stdout: string): RawCliResult {
       warnings: parsed.warnings ?? [],
       summary: parsed.summary,
       message: parsed.message ?? undefined,
+      files: parsed.files,
     };
   }
   if (!result) throw new Error('No valid review result in CLI output');
@@ -417,6 +459,7 @@ export function parseCliResult(stdout: string): CliResult {
       outputTokens: s.output_tokens ?? 0,
       elapsed: s.elapsed ?? '',
     } : undefined,
+    gaps: toGaps(json.files),
   };
 }
 

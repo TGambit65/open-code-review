@@ -47,6 +47,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
     // ── EmptyView ──
     'view.empty.noIssues': 'No issues found · Passed',
     'view.empty.processLog': 'Process log',
+    'view.gaps.title': 'Not a full review: {count} of {needed} files were not fully reviewed',
 
     // ── CancelledView ──
     'view.cancelled.title': 'Review cancelled',
@@ -201,6 +202,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
     "view.done.processLog": "İşlem günlüğü",
     "view.empty.noIssues": "Sorun bulunamadı · Başarılı",
     "view.empty.processLog": "İşlem günlüğü",
+    "view.gaps.title": "Tam bir inceleme değil: {needed} dosyadan {count} tanesi tam olarak incelenmedi",
     "view.cancelled.title": "İnceleme iptal edildi",
     "view.failed.title": "İnceleme başarısız oldu.",
     "view.failed.checkConfig": "Model ayarlarını kontrol edip yeniden deneyin.",
@@ -340,6 +342,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
     // ── EmptyView ──
     'view.empty.noIssues': 'Nenhum problema encontrado · Aprovado',
     'view.empty.processLog': 'Log do processo',
+    'view.gaps.title': 'Revisão incompleta: {count} de {needed} arquivos não foram totalmente revisados',
 
     // ── CancelledView ──
     'view.cancelled.title': 'Revisão cancelada',
@@ -497,6 +500,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
 
     'view.empty.noIssues': '未发现问题 · 已通过',
     'view.empty.processLog': '过程日志',
+    'view.gaps.title': '审查不完整：{needed} 个文件中有 {count} 个未完整审查',
 
     'view.cancelled.title': '审查已取消',
 
@@ -647,6 +651,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
     // ── EmptyView ──
     'view.empty.noIssues': '問題は見つかりませんでした · 合格',
     'view.empty.processLog': '処理ログ',
+    'view.gaps.title': 'レビューは完全ではありません：{needed} 件中 {count} 件のファイルが十分にレビューされていません',
 
     // ── CancelledView ──
     'view.cancelled.title': 'レビューをキャンセルしました',
@@ -808,6 +813,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
     // ── EmptyView ──
     'view.empty.noIssues': '문제를 찾지 못했습니다 · 통과',
     'view.empty.processLog': '처리 로그',
+    'view.gaps.title': '전체 리뷰가 아닙니다: 파일 {needed}개 중 {count}개가 완전히 리뷰되지 않았습니다',
 
     // ── CancelledView ──
     'view.cancelled.title': '검토를 취소했습니다',
@@ -969,6 +975,7 @@ const messages: Record<SupportedLocale, Record<string, string>> = {
     // ── EmptyView ──
     'view.empty.noIssues': 'Проблем не найдено · Проверка пройдена',
     'view.empty.processLog': 'Журнал выполнения',
+    'view.gaps.title': 'Проверка неполная: не полностью проверено файлов: {count} из {needed}',
 
     // ── CancelledView ──
     'view.cancelled.title': 'Проверка отменена',

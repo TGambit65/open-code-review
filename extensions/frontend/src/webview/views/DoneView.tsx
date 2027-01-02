@@ -4,6 +4,7 @@
 import { useState } from 'preact/hooks';
 import { CliResult, CommentStatus, LogLine } from '../../shared/types';
 import { CommentCard } from '../components/CommentCard';
+import { CoverageNotice } from '../components/CoverageNotice';
 import { LogViewer } from '../components/LogViewer';
 import { useT } from '../I18nProvider';
 
@@ -28,6 +29,7 @@ export function DoneView({ result, commentStatus, commentJumpable, logs, onOpen,
           <span>{result.comments.length} {t('view.done.comments')} · {s?.filesReviewed ?? 0} {t('view.done.files')} · {s?.elapsed ?? ''}</span>
         </div>
       )}
+      {result.gaps && <CoverageNotice gaps={result.gaps} />}
 
       {logs.length > 0 && (
         <div class="logs-disclosure">

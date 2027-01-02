@@ -6,6 +6,8 @@ package com.alibaba.opencodereview.idea.services
 import com.alibaba.opencodereview.idea.model.AgentWarning
 import com.alibaba.opencodereview.idea.model.CliResult
 import com.alibaba.opencodereview.idea.model.CliRunOptions
+import com.alibaba.opencodereview.idea.model.CoverageGapFile
+import com.alibaba.opencodereview.idea.model.CoverageGaps
 import com.alibaba.opencodereview.idea.model.LogLevel
 import com.alibaba.opencodereview.idea.model.LogLine
 import com.alibaba.opencodereview.idea.model.OcrJson
@@ -47,12 +49,32 @@ private data class CliSummaryDto(
 )
 
 @Serializable
+private data class CliFileDto(
+    val path: String,
+    val state: String,
+    val reason: String = "",
+    val detail: String = "",
+)
+
+@Serializable
+private data class CliFileRecordDto(
+    val complete: Boolean,
+    val total: Int = 0,
+    @SerialName("partly_reviewed") val partlyReviewed: Int = 0,
+    val missed: Int = 0,
+    @SerialName("left_out") val leftOut: Int = 0,
+    @SerialName("not_needed") val notNeeded: Int = 0,
+    val files: List<CliFileDto>? = null,
+)
+
+@Serializable
 private data class CliResultDto(
     val status: String,
     val message: String? = null,
     val comments: List<CliCommentDto>?,
     val warnings: List<AgentWarning> = emptyList(),
     val summary: CliSummaryDto? = null,
+    val files: CliFileRecordDto? = null,
 )
 
 fun buildReviewArgs(opts: CliRunOptions): List<String> = buildList {
@@ -81,6 +103,14 @@ private fun CliCommentDto.toComment(): ReviewComment = ReviewComment(
     startLine = startLine,
     endLine = endLine,
     thinking = thinking?.takeIf(String::isNotEmpty),
+)
+
+private fun CliFileRecordDto.toGaps(): CoverageGaps? = if (complete) null else CoverageGaps(
+    count = missed + partlyReviewed,
+    needed = total - notNeeded - leftOut,
+    files = files.orEmpty()
+        .filter { it.state == "missed" || it.state == "partly_reviewed" }
+        .map { CoverageGapFile(it.path, it.detail.ifEmpty { it.reason }) },
 )
 
 /** Find complete top-level values without interpreting braces inside JSON strings. */
@@ -170,6 +200,7 @@ fun parseCliResult(stdout: String): CliResult {
                 elapsed = it.elapsed,
             )
         },
+        gaps = dto.files?.toGaps(),
     )
 }
 

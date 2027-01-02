@@ -11,6 +11,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 )
 
 type mockLLMClient struct {
@@ -392,5 +393,15 @@ func TestReLocateComment_FourBacktickFenceContainingBackticks(t *testing.T) {
 	}
 	if cm.StartLine != 2 || cm.EndLine != 3 {
 		t.Fatalf("lines = %d-%d, want 2-3", cm.StartLine, cm.EndLine)
+	}
+}
+
+func TestReLocateCommentFindsCodeWithHiddenValues(t *testing.T) {
+	d := &model.Diff{NewPath: "main.go", NewFileContent: "package main\n\nvar apiKey = \"q9W8e7R6t5Y4u3I2o1P0\"\n"}
+	cm := model.LlmComment{Path: "main.go", Content: "hardcoded key", ExistingCode: "no such line"}
+	client := secretmask.Wrap(&mockLLMClient{response: newMockResponse("```go\nvar apiKey = \"[MASKED_SECRET_1:key]\"\n```\n")})
+	messages := []llm.Message{llm.NewTextMessage("user", d.NewFileContent)}
+	if ok, _ := ReLocateComment(context.Background(), &cm, d, client, messages, "m", 100); !ok || cm.StartLine != 3 {
+		t.Fatalf("located = %v, line %d, want line 3", ok, cm.StartLine)
 	}
 }

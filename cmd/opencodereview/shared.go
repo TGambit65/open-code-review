@@ -28,6 +28,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/llmloop"
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/pathutil"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
@@ -342,7 +343,7 @@ func loadLLMRuntime(tpl *template.Template, resolveOpts llm.ResolveOptions) (*ll
 
 	return &llmRuntime{
 		Endpoint:       ep,
-		Client:         llm.NewLLMClient(ep, retryCollector, rawHolder),
+		Client:         secretmask.Wrap(llm.NewLLMClient(ep, retryCollector, rawHolder)),
 		Model:          ep.Model,
 		Provider:       ep.Provider,
 		Source:         ep.Source,

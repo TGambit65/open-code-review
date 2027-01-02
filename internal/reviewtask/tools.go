@@ -14,6 +14,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/diff"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/telemetry"
 	"github.com/alibaba/open-code-review/internal/tool"
@@ -51,6 +52,22 @@ func (r *Runner) ownedComments(comments []model.LlmComment, targets []model.Diff
 		owned = append(owned, cm)
 	}
 	return owned
+}
+
+// restoreQuotedCode gives a comment back the credentials that were hidden from
+// the AI, but only ones the files under review hold already. Without them the
+// quote could not be found in the file, and applying the suggestion would
+// write a placeholder into it. The comment's prose keeps the placeholder.
+func (r *Runner) restoreQuotedCode(cm *model.LlmComment, d *model.Diff, targets []model.Diff) {
+	sources := make([]string, 0, 2*len(targets)+2)
+	if d != nil {
+		sources = append(sources, d.Diff, d.NewFileContent)
+	}
+	for i := range targets {
+		sources = append(sources, targets[i].Diff, targets[i].NewFileContent)
+	}
+	cm.ExistingCode = secretmask.RestoreCode(r.deps.LLMClient, cm.ExistingCode, sources...)
+	cm.SuggestionCode = secretmask.RestoreCode(r.deps.LLMClient, cm.SuggestionCode, sources...)
 }
 
 // executeToolCall dispatches a single tool call from the LLM response and
@@ -167,6 +184,7 @@ func (r *Runner) executeToolCall(ctx context.Context, taskKey string, call llm.T
 				if r.deps.DiffLookup != nil {
 					d = r.deps.DiffLookup(cm.Path)
 				}
+				r.restoreQuotedCode(cm, d, targets)
 				// Search the owner group before LLM relocation overwrites ExistingCode.
 				located := d != nil && diff.ResolveComment(cm, d)
 				if !located && len(targets) > 1 {

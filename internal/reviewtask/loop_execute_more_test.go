@@ -15,6 +15,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/tool"
 )
@@ -568,4 +569,46 @@ func TestOwnedCommentsRenameAndMissingPath(t *testing.T) {
 	if len(got) != 1 || got[0].Path != owned.NewPath {
 		t.Fatalf("incorrectly applied ownership to rename: %+v", got)
 	}
+}
+
+func TestCommentsOnHiddenValuesAreLocated(t *testing.T) {
+	line := `apiKey = "q9W8e7R6t5Y4u3I2o1P0"`
+	other := `password = "Tr0ub4dor&3"`
+	client := secretmask.Wrap(&fakeCompletions{})
+	if _, err := client.CompletionsWithCtx(t.Context(), llm.ChatRequest{Messages: []llm.Message{llm.NewTextMessage("user", line+"\n"+other)}}); err != nil {
+		t.Fatal(err)
+	}
+	collector := tool.NewCommentCollector()
+	reg := tool.NewRegistry()
+	reg.Register(&tool.CodeCommentProvider{Collector: collector})
+	r := NewRunner(Deps{
+		LLMClient:        client,
+		Tools:            reg,
+		CommentCollector: collector,
+		DiffLookup: func(path string) *model.Diff {
+			return &model.Diff{NewPath: path, NewFileContent: "first\n" + line + "\n"}
+		},
+	})
+	r.executeToolCall(t.Context(), "a.py", llm.ToolCall{Function: llm.FunctionCall{
+		Name: tool.CodeComment.Name(),
+		Arguments: `{"comments":[{"path":"a.py","content":"[MASKED_SECRET_1:key] is hardcoded",` +
+			`"existing_code":"apiKey = \"[MASKED_SECRET_1:key]\"","suggestion_code":"apiKey = env(\"KEY\") or \"[MASKED_SECRET_2:password]\""}]}`,
+	}}, &session.TaskRecord{}, "")
+
+	got := collector.Comments()
+	if len(got) != 1 || got[0].StartLine != 2 || got[0].ExistingCode != line {
+		t.Fatalf("comments = %+v, want one on line 2 quoting the real line", got)
+	}
+	if got[0].Content != "[MASKED_SECRET_1:key] is hardcoded" {
+		t.Errorf("the prose must not repeat the value: %q", got[0].Content)
+	}
+	if strings.Contains(got[0].SuggestionCode, "Tr0ub4dor") {
+		t.Errorf("a value from outside the reviewed file was restored: %q", got[0].SuggestionCode)
+	}
+}
+
+type fakeCompletions struct{}
+
+func (*fakeCompletions) CompletionsWithCtx(context.Context, llm.ChatRequest) (*llm.ChatResponse, error) {
+	return &llm.ChatResponse{}, nil
 }

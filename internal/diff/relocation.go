@@ -12,6 +12,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
 )
@@ -87,7 +88,7 @@ func ReLocateComment(
 	}
 
 	original := cm.ExistingCode
-	cm.ExistingCode = code
+	cm.ExistingCode = secretmask.RestoreCode(client, code, d.Diff, d.NewFileContent)
 	if ResolveComment(cm, d) {
 		return true, resp
 	}

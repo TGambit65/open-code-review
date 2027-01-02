@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/alibaba/open-code-review/internal/diff"
+	"github.com/alibaba/open-code-review/internal/filerecord"
 	"github.com/alibaba/open-code-review/internal/gitcmd"
 	"github.com/alibaba/open-code-review/internal/model"
 )
@@ -46,6 +47,9 @@ type Provider struct {
 	paths            []string // empty = whole repo
 	runner           *gitcmd.Runner
 	maxFileSizeBytes int64
+
+	// Skipped accounts for the files Enumerate left out of its result.
+	Skipped []filerecord.File
 }
 
 // NewProvider creates a Provider that enumerates the repository at repoDir.
@@ -122,26 +126,35 @@ func (p *Provider) Enumerate(ctx context.Context) ([]model.ScanItem, error) {
 		if rel == "" {
 			continue
 		}
-		if diff.ProviderDirPrefix(rel) != "" || ignored[rel] {
+		if diff.ProviderDirPrefix(rel) != "" {
+			p.Skipped = append(p.Skipped, filerecord.Excluded(rel, model.ExcludeProviderDirectory))
+			continue
+		}
+		if ignored[rel] {
+			p.Skipped = append(p.Skipped, filerecord.Excluded(rel, model.ExcludeGitignore))
 			continue
 		}
 		full := filepath.Join(p.repoDir, rel)
 		info, err := os.Lstat(full)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: cannot stat %s: %v\n", rel, err)
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonUnreadable))
 			continue
 		}
 		if !info.Mode().IsRegular() {
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonNotRegular))
 			continue
 		}
 		if info.Size() > p.maxFileSizeBytes {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: skipping %s (%d bytes exceeds %d-byte scan limit; raise MaxTokens if the real concern is token budget, not memory)\n",
 				rel, info.Size(), p.maxFileSizeBytes)
+			p.Skipped = append(p.Skipped, filerecord.Excluded(rel, model.ExcludeTooLarge))
 			continue
 		}
 		binary, err := isBinaryFile(full, sniffBuffer[:])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: cannot sniff %s: %v\n", rel, err)
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonUnreadable))
 			continue
 		}
 		if binary {
@@ -156,6 +169,7 @@ func (p *Provider) Enumerate(ctx context.Context) ([]model.ScanItem, error) {
 		content, err := os.ReadFile(full)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: cannot read %s: %v\n", rel, err)
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonUnreadable))
 			continue
 		}
 		out = append(out, model.ScanItem{

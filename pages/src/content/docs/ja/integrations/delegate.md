@@ -128,7 +128,7 @@ Git が終了コード 0 で終了したら、ファイル全体を分割して�
 2. 対応するルールグループ（ステップ 2）をレビューチェックリストとして参照
 3. コンテキスト探索を必要に応じて行い、徹底的にレビュー
 
-preview の各 `(path, status)` を `reviewed` または `skipped` として記録し、スキップした項目には理由を付けます。レポートには `total_files`、`reviewed_files`、`skipped_files`、`coverage_rate` を含めます。
+preview の各 `(path, status)` を `reviewed` または `skipped` として記録し、スキップした項目には理由を付けます。レポートには `total_files`、`reviewed_files`、`skipped_files`、`coverage_rate` を含めます。除外されたファイルも、preview が示した理由とともに一覧にします。レビューが不要なのは `user_exclude`、`deleted`、`empty`、`unchanged` のファイルだけです。それ以外の理由でスキップまたは除外されたファイルがある場合は、変更全体をレビュー済みとして報告しないでください。
 
 ### ステップ 5：レポート
 

@@ -130,7 +130,7 @@ For each reviewable file:
 2. Consult the matching Rule Group (Step 2) as the review checklist
 3. Conduct a thorough review, using context exploration as needed
 
-Record each previewed `(path, status)` as `reviewed` or `skipped`. Give a reason for every skipped entry, and report `total_files`, `reviewed_files`, `skipped_files`, and `coverage_rate`.
+Record each previewed `(path, status)` as `reviewed` or `skipped`. Give a reason for every skipped entry, and report `total_files`, `reviewed_files`, `skipped_files`, and `coverage_rate`. List the excluded files too, with the reason that preview gave. Only `user_exclude`, `deleted`, `empty`, and `unchanged` files need no review: if any file was skipped or excluded for another reason, don't present the change as fully reviewed.
 
 ### Step 5: Report
 

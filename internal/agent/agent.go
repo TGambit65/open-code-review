@@ -196,6 +196,8 @@ type Agent struct {
 	resumeInfo      *ResumeInfo
 	budgetExceeded  atomic.Bool // set when a token/tool-call budget gate stopped dispatch
 
+	providerExcluded []fileDecision // files left out before selection, for the record
+
 	fileGroups []FileGroup // semantic grouping result, stored for JSON output
 	changes    changeList
 
@@ -349,7 +351,7 @@ func (a *Agent) Run(ctx context.Context) ([]model.LlmComment, error) {
 	a.logExclusions(decisions)
 	// Register before the early return so skipped runs also explain exclusions.
 	// A missing exclusion record must not fail the selected review.
-	if err := a.registerExclusions(decisions); err != nil {
+	if err := a.registerExclusions(slices.Concat(decisions, a.providerExcluded)); err != nil {
 		a.recordWarning("manifest_error", "", err.Error())
 	}
 	a.diffs = kept
@@ -621,16 +623,19 @@ func (a *Agent) loadDiffs(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		a.diffs = snapshot.Diffs()
+		set := snapshot.PreviewDiffs()
+		a.diffs = set.Included
+		a.keepProviderExclusions(set)
 		a.inputResolution = snapshot.Base
 	} else if a.manifestMode() == session.InputModeWorkspace {
 		return errors.New("workspace review requires a captured snapshot")
 	} else {
-		parsed, err := provider.GetDiff(ctx)
+		set, err := provider.GetDiffSet(ctx)
 		if err != nil {
 			return fmt.Errorf("get diffs: %w", err)
 		}
-		a.diffs = parsed
+		a.diffs = set.Included
+		a.keepProviderExclusions(set)
 		a.inputResolution = provider.ResolveInput(ctx)
 	}
 
@@ -856,6 +861,7 @@ dispatchLoop:
 						fingerprint := reviewItemFingerprint(a.reviewMode(), d)
 						if comments := a.args.CommentCollector.CommentsForPath(d.NewPath); len(comments) > 0 {
 							a.markCompleted(d)
+							a.markUnfinished([]model.Diff{d}, session.UnfinishedCutShort)
 							a.session.RecordReviewItemDone(d.NewPath, d.OldPath, d.NewPath, fingerprint, comments)
 							continue
 						}
@@ -969,6 +975,9 @@ func (a *Agent) applyResume(diffs []model.Diff) []model.Diff {
 		}
 		a.session.RecordReviewItemReused(effectivePath(d), d.OldPath, d.NewPath, reviewItemFingerprint(mode, d), resume.SessionID, item.Comments)
 		a.markReused(d)
+		if item.Unfinished != "" {
+			a.markUnfinished([]model.Diff{d}, item.Unfinished)
+		}
 		reused++
 	}
 
@@ -1622,6 +1631,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 				a.recordWarning(reviewtask.WarningTokenBudgetReached, g.Diffs[0].NewPath,
 					fmt.Sprintf("skipped round %d of group %q: used %d tokens exceeds budget %d", round, groupKey, a.runner.TotalTokensUsed(), a.args.MaxTokensBudget))
 			}
+			a.markUnfinished(g.Diffs, session.UnfinishedCutShort)
 			break
 		}
 
@@ -1650,6 +1660,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			if round == 1 {
 				return false, stop, nil
 			}
+			a.markUnfinished(g.Diffs, session.UnfinishedCutShort)
 			break
 		}
 
@@ -1673,6 +1684,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			}
 			a.recordWarning("review_round_failed", groupKey, fmt.Sprintf("round %d: %v", round, err))
 			fmt.Fprintf(stdout.Writer(), "[ocr] Round %d failed for group %q: %v (keeping earlier findings)\n", round, groupKey, err)
+			a.markUnfinished(g.Diffs, session.UnfinishedCutShort)
 			break
 		}
 
@@ -1713,6 +1725,9 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			break
 		}
 		completed = true
+		if mainStop == llmloop.StopMaxRounds || mainStop == llmloop.StopTokenBudget {
+			a.markUnfinished(g.Diffs, session.UnfinishedLimit)
+		}
 
 		if len(newlyConfirmed) == 0 {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Round %d/%d added no new findings for group %q; stopping early\n", round, maxRounds, groupKey)
@@ -1721,6 +1736,9 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 
 		if len(confirmed) >= confirmedCap {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Group %q reached %d confirmed findings; skipping further rounds\n", groupKey, len(confirmed))
+			if round < maxRounds {
+				a.markUnfinished(g.Diffs, session.UnfinishedLimit)
+			}
 			break
 		}
 	}

@@ -743,6 +743,13 @@ async function testZeroFindingSummaryRendersWarnings() {
       `${SUMMARY_MARKER}\n✅ **OpenCodeReview**: All clear.`
     );
   }
+  for (const [complete, icon] of [[true, "✅"], [false, "⚠️"]]) {
+    const { github } = await run({ result: { comments: [], message: "Review finished.", files: { complete } } });
+    assert.strictEqual(
+      postedBody(github),
+      `${SUMMARY_MARKER}\n${icon} **OpenCodeReview**: Review finished.`
+    );
+  }
 }
 
 async function testZeroFindingWarningsPreserveSummaryOwnership() {

@@ -18,6 +18,7 @@ import (
 	allowedext "github.com/alibaba/open-code-review/internal/config/allowlist"
 	"github.com/alibaba/open-code-review/internal/config/rules"
 	"github.com/alibaba/open-code-review/internal/config/template"
+	"github.com/alibaba/open-code-review/internal/filerecord"
 	"github.com/alibaba/open-code-review/internal/gitcmd"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/llmloop"
@@ -120,6 +121,56 @@ type Agent struct {
 	scanFingerprints map[string]string
 	projectSummary   string      // populated post-run by maybeRunProjectSummary
 	budgetExceeded   atomic.Bool // set when the aggregate token budget stops dispatch or an in-flight task
+	files            filerecord.Tracker
+}
+
+// FileRecord accounts for every file the scan looked at, or returns nil before
+// the files were listed.
+func (a *Agent) FileRecord() *filerecord.Record { return a.files.Record() }
+
+func (a *Agent) recordSelection(skipped []filerecord.File, decisions []scanSelection) {
+	for _, file := range skipped {
+		a.files.Set(file)
+	}
+	for _, decision := range decisions {
+		if decision.reason == model.ExcludeNone {
+			a.files.Set(filerecord.For(decision.item.Path, filerecord.ReasonNotStarted))
+		} else {
+			a.files.Set(filerecord.Excluded(decision.item.Path, decision.reason))
+		}
+	}
+}
+
+// recordOutcome notes how the review of one file ended. A file whose review
+// stopped early but left comments was still partly reviewed.
+func (a *Agent) recordOutcome(path string, completed bool, stop llmloop.MainLoopStop, err error) {
+	limited := stop == llmloop.StopMaxRounds || stop == llmloop.StopTokenBudget
+	if err == nil && completed {
+		reason := ""
+		if limited {
+			reason = filerecord.ReasonLimitReached
+		}
+		a.files.Set(filerecord.For(path, reason))
+		return
+	}
+	if a.args.CommentWorkerPool != nil {
+		a.args.CommentWorkerPool.AwaitKey(path)
+	}
+	class := session.FailureUnknown
+	switch {
+	case a.args.CommentCollector.CountForPath(path) > 0:
+		a.files.Set(filerecord.For(path, filerecord.ReasonCutShort))
+		return
+	case errors.Is(err, llm.ErrRequestTimeout), errors.Is(err, context.DeadlineExceeded):
+		class = session.FailureTimeout
+	case errors.Is(err, context.Canceled):
+		class = session.FailureCancelled
+	case err != nil:
+		class = session.FailureProvider
+	case limited:
+		class = session.FailureBudget
+	}
+	a.files.Set(filerecord.Failed(path, class))
 }
 
 // ProjectSummary returns the markdown project-level summary produced after
@@ -357,6 +408,7 @@ func (a *Agent) Run(ctx context.Context) ([]model.LlmComment, error) {
 	defer func() { a.tokenCounts = nil }()
 	decisions := a.selectScanItems(a.items)
 	a.logSelection(decisions)
+	a.recordSelection(provider.Skipped, decisions)
 	a.items = selectedScanItems(decisions)
 
 	reviewable := len(a.items)
@@ -712,6 +764,7 @@ func (a *Agent) dispatchBatch(ctx context.Context, batchIdx int, batch []model.S
 				originalComments: item.Comments,
 			})
 			checkpointsMu.Unlock()
+			a.files.Set(filerecord.For(it.Path, filerecord.ReasonReused))
 			continue
 		}
 
@@ -823,10 +876,12 @@ func (a *Agent) executeSubtask(ctx context.Context, it model.ScanItem) (bool, st
 			telemetry.AnyToAttr("file.path", it.Path),
 			telemetry.AnyToAttr("tokens", tokenCount),
 			telemetry.AnyToAttr("max_tokens", maxAllowed))
+		a.files.Set(filerecord.Excluded(it.Path, model.ExcludeTooLarge))
 		return false, msg, nil
 	}
 
 	completed, stop, err := a.runner.RunMainTask(ctx, messages, it.Path)
+	a.recordOutcome(it.Path, completed, stop, err)
 	if err != nil {
 		return false, "", err
 	}

@@ -127,7 +127,7 @@ Para cada arquivo revisável:
 2. Consulte o grupo de regras correspondente (Passo 2) como checklist da revisão
 3. Faça uma revisão completa, explorando o contexto quando necessário
 
-Registre cada `(path, status)` da prévia como `reviewed` ou `skipped`. Dê um motivo para cada entrada ignorada e informe `total_files`, `reviewed_files`, `skipped_files` e `coverage_rate`.
+Registre cada `(path, status)` da prévia como `reviewed` ou `skipped`. Dê um motivo para cada entrada ignorada e informe `total_files`, `reviewed_files`, `skipped_files` e `coverage_rate`. Liste também os arquivos excluídos, com o motivo informado pela prévia. Só os arquivos `user_exclude`, `deleted`, `empty` e `unchanged` dispensam revisão: se algum arquivo foi ignorado ou excluído por outro motivo, não apresente a mudança como totalmente revisada.
 
 ### Passo 5: relate {#step-5-report}
 

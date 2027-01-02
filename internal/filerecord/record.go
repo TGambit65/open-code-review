@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 alibaba/open-code-review Contributors
+
+// Package filerecord accounts for every file of a run: what happened to it and
+// why. A review that skipped files must not read like one that covered them.
+package filerecord
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/session"
+)
+
+// State is what a run did with one file.
+type State string
+
+const (
+	// Reviewed files were read by the AI and their review ran to its end.
+	Reviewed State = "reviewed"
+	// PartlyReviewed files were read, but their review was cut short.
+	PartlyReviewed State = "partly_reviewed"
+	// CodeOnly files were examined by coded checks and by no AI.
+	CodeOnly State = "code_only"
+	// Missed files were examined by nothing.
+	Missed State = "missed"
+	// NotNeeded files have nothing to examine, or the user left them out.
+	NotNeeded State = "not_needed"
+)
+
+// Reasons that no selection rule gives. Selection reasons and failure classes
+// keep the names they have in model.ExcludeReason and session.FailureClass.
+const (
+	ReasonReused       = "reused"
+	ReasonCutShort     = string(session.UnfinishedCutShort)
+	ReasonLimitReached = string(session.UnfinishedLimit)
+	ReasonNotStarted   = "not_started"
+	ReasonWaived       = "waived"
+	ReasonUnreadable   = "unreadable"
+	ReasonNotRegular   = "not_a_regular_file"
+)
+
+// File is the record of one file.
+type File struct {
+	Path    string `json:"path"`
+	OldPath string `json:"old_path,omitempty"`
+	State   State  `json:"state"`
+	// Reason is a stable name for programs.
+	Reason string `json:"reason,omitempty"`
+	// Detail says the same for a person.
+	Detail string `json:"detail,omitempty"`
+}
+
+// Record lists every file of a run.
+type Record struct {
+	// Complete is true when no file was missed or only partly reviewed.
+	Complete       bool   `json:"complete"`
+	Total          int    `json:"total"`
+	Reviewed       int    `json:"reviewed"`
+	PartlyReviewed int    `json:"partly_reviewed"`
+	CodeOnly       int    `json:"code_only"`
+	Missed         int    `json:"missed"`
+	NotNeeded      int    `json:"not_needed"`
+	Files          []File `json:"files"`
+}
+
+type meaning struct {
+	state  State
+	detail string
+}
+
+var exclusions = map[model.ExcludeReason]meaning{
+	model.ExcludeUserRule:          {NotNeeded, "left out by your own rules"},
+	model.ExcludeDeleted:           {NotNeeded, "deleted, so there is nothing left to read"},
+	model.ExcludeEmpty:             {NotNeeded, "empty file"},
+	model.ExcludeUnchanged:         {NotNeeded, "renamed or re-marked with no change inside"},
+	model.ExcludeExtension:         {Missed, "the AI doesn't read this kind of file"},
+	model.ExcludeDefaultPath:       {Missed, "tests and similar files are skipped unless your rules include them"},
+	model.ExcludeSecret:            {Missed, "left out because its name says it holds secrets"},
+	model.ExcludeProviderDirectory: {Missed, "in a folder for downloaded or generated code"},
+	model.ExcludeGitignore:         {Missed, "listed in .gitignore"},
+	model.ExcludeBinary:            {Missed, "not a text file"},
+	model.ExcludeTooLarge:          {Missed, "too large to review"},
+	model.ExcludeSnapshotSize:      {Missed, "too large to capture"},
+}
+
+var failures = map[session.FailureClass]string{
+	session.FailureProvider:      "the AI service returned an error",
+	session.FailureTimeout:       "the review ran out of time",
+	session.FailureCancelled:     "the review was cancelled",
+	session.FailureConfiguration: "the settings don't allow a review",
+	session.FailureInput:         "the change couldn't be read",
+	session.FailureBudget:        "a token or round limit was reached",
+	session.FailurePanic:         "the review crashed",
+	session.FailureUnknown:       "the review failed",
+}
+
+var reasons = map[string]meaning{
+	ReasonReused:       {Reviewed, "covered by the earlier run that this one resumed"},
+	ReasonCutShort:     {PartlyReviewed, "the review stopped before it finished"},
+	ReasonLimitReached: {PartlyReviewed, "the review reached its limit and wrapped up early"},
+	ReasonNotStarted:   {Missed, "the run stopped before reaching it"},
+	ReasonWaived:       {NotNeeded, "waived"},
+	ReasonUnreadable:   {Missed, "the file couldn't be read"},
+	ReasonNotRegular:   {NotNeeded, "a link or submodule, not a file of its own"},
+}
+
+// Excluded records a file that selection left out.
+func Excluded(path string, reason model.ExcludeReason) File {
+	known, ok := exclusions[reason]
+	if !ok {
+		known = meaning{Missed, "left out of the review"}
+	}
+	return File{Path: path, State: known.state, Reason: string(reason), Detail: known.detail}
+}
+
+// Failed records a selected file whose review failed.
+func Failed(path string, class session.FailureClass) File {
+	detail, ok := failures[class]
+	if !ok {
+		class, detail = session.FailureUnknown, failures[session.FailureUnknown]
+	}
+	return File{Path: path, State: Missed, Reason: string(class), Detail: detail}
+}
+
+// For records a file under one of this package's own reasons. No reason means
+// a finished review.
+func For(path, reason string) File {
+	if reason == "" {
+		return File{Path: path, State: Reviewed}
+	}
+	known := reasons[reason]
+	return File{Path: path, State: known.state, Reason: reason, Detail: known.detail}
+}
+
+// New counts and sorts files. What was not covered comes first.
+func New(files []File) *Record {
+	r := &Record{Total: len(files), Files: slices.Clone(files)}
+	if r.Files == nil {
+		r.Files = []File{}
+	}
+	for _, f := range files {
+		switch f.State {
+		case Reviewed:
+			r.Reviewed++
+		case PartlyReviewed:
+			r.PartlyReviewed++
+		case CodeOnly:
+			r.CodeOnly++
+		case NotNeeded:
+			r.NotNeeded++
+		default:
+			r.Missed++
+		}
+	}
+	r.Complete = r.NotCovered() == 0
+	slices.SortStableFunc(r.Files, func(a, b File) int {
+		return cmp.Or(cmp.Compare(rank(a.State), rank(b.State)), strings.Compare(a.Path, b.Path))
+	})
+	return r
+}
+
+func rank(s State) int {
+	return slices.Index([]State{Missed, PartlyReviewed, CodeOnly, NotNeeded, Reviewed}, s)
+}
+
+// NotCovered counts the files whose review is missing or unfinished.
+func (r *Record) NotCovered() int { return r.Missed + r.PartlyReviewed }
+
+// FromManifest builds the record of a diff review.
+func FromManifest(m *session.RunManifest) *Record {
+	if m == nil {
+		return nil
+	}
+	var files []File
+	add := func(f File, oldPath string) {
+		f.OldPath = oldPath
+		files = append(files, f)
+	}
+	for _, item := range m.Coverage.Completed {
+		add(For(item.Path, string(item.Unfinished)), item.OldPath)
+	}
+	for _, item := range m.Coverage.Reused {
+		add(For(item.Path, cmp.Or(string(item.Unfinished), ReasonReused)), item.OldPath)
+	}
+	for _, item := range m.Coverage.Failed {
+		add(Failed(item.Path, item.Classification), item.OldPath)
+	}
+	for _, item := range m.Coverage.Waived {
+		add(For(item.Path, ReasonWaived), item.OldPath)
+	}
+	for _, item := range m.Coverage.Excluded {
+		add(Excluded(item.Path, item.ExcludeReason), item.OldPath)
+	}
+	r := New(files)
+	// A run that failed as a whole may not have listed every file.
+	r.Complete = r.Complete && m.RunFailure == nil
+	return r
+}
+
+// Needed counts the files that had something to review.
+func (r *Record) Needed() int { return r.Total - r.NotNeeded }
+
+// Counts is the one-line summary.
+func (r *Record) Counts() string {
+	parts := []string{fmt.Sprintf("%d reviewed", r.Reviewed)}
+	for _, part := range []struct {
+		count int
+		label string
+	}{
+		{r.PartlyReviewed, "partly reviewed"},
+		{r.CodeOnly, "checked by code only"},
+		{r.Missed, "not reviewed"},
+		{r.NotNeeded, "with nothing to review"},
+	} {
+		if part.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", part.count, part.label))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Gaps explains the files that were not covered, one line per reason, naming
+// at most limit files in each. Reviews that went wrong come before files that a
+// rule leaves out every time.
+func (r *Record) Gaps(limit int) []string {
+	type group struct {
+		detail string
+		byRule int
+		paths  []string
+	}
+	var groups []*group
+	for _, f := range r.Files {
+		if f.State != Missed && f.State != PartlyReviewed {
+			continue
+		}
+		at := slices.IndexFunc(groups, func(g *group) bool { return g.detail == f.Detail })
+		if at < 0 {
+			at = len(groups)
+			byRule := 0
+			if model.ExcludeReason(f.Reason).IsExclusion() {
+				byRule = 1
+			}
+			groups = append(groups, &group{detail: f.Detail, byRule: byRule})
+		}
+		groups[at].paths = append(groups[at].paths, f.Path)
+	}
+	slices.SortStableFunc(groups, func(a, b *group) int {
+		return cmp.Or(cmp.Compare(a.byRule, b.byRule), cmp.Compare(len(a.paths), len(b.paths)))
+	})
+	lines := make([]string, 0, len(groups))
+	for _, g := range groups {
+		shown := g.paths[:min(limit, len(g.paths))]
+		names := strings.Join(shown, ", ")
+		if more := len(g.paths) - len(shown); more > 0 {
+			names += fmt.Sprintf(" and %d more", more)
+		}
+		lines = append(lines, fmt.Sprintf("%s: %s", g.detail, names))
+	}
+	return lines
+}
+
+// Tracker collects records while a run is going. It is safe for concurrent use.
+type Tracker struct {
+	mu    sync.Mutex
+	files map[string]File
+}
+
+// Set records f, replacing what was known about its path.
+func (t *Tracker) Set(f File) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.files == nil {
+		t.files = map[string]File{}
+	}
+	t.files[f.Path] = f
+}
+
+// Record returns the record so far, or nil when nothing was tracked.
+func (t *Tracker) Record() *Record {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.files == nil {
+		return nil
+	}
+	files := make([]File, 0, len(t.files))
+	for _, f := range t.files {
+		files = append(files, f)
+	}
+	return New(files)
+}

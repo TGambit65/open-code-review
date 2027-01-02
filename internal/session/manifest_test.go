@@ -6,6 +6,7 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -1032,5 +1033,55 @@ func TestClonedLegacyManifestHasNonNilExcluded(t *testing.T) {
 	}
 	if got := legacy.cloned().Coverage.Excluded; got == nil {
 		t.Fatal("excluded is nil after cloning a legacy manifest")
+	}
+}
+
+func TestUnfinishedStaysWithSettledItems(t *testing.T) {
+	b := newBuilderWith("a", "b", "c", "d", "e")
+	for _, id := range []string{"a", "b", "c", "d"} {
+		if err := b.MarkUnfinished(id, UnfinishedCutShort); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.MarkUnfinished("nope", UnfinishedCutShort); err == nil {
+		t.Error("an unknown item was marked")
+	}
+	b.MarkCompleted("a")
+	b.MarkReused("b")
+	b.MarkFailed("c", FailureProvider, "down")
+	b.MarkWaived("d", "not needed")
+	b.MarkCompleted("e")
+	m := mustFinalize(t, b)
+
+	got := map[string]Unfinished{}
+	for _, group := range [][]CoverageItem{m.Coverage.Completed, m.Coverage.Reused, m.Coverage.Failed, m.Coverage.Waived} {
+		for _, item := range group {
+			got[item.ItemID] = item.Unfinished
+		}
+	}
+	want := map[string]Unfinished{"a": UnfinishedCutShort, "b": UnfinishedCutShort, "c": "", "d": "", "e": ""}
+	if !maps.Equal(got, want) {
+		t.Errorf("unfinished = %v, want %v", got, want)
+	}
+	if err := b.MarkUnfinished("a", UnfinishedLimit); err == nil {
+		t.Error("a frozen manifest was changed")
+	}
+	if err := (*ManifestBuilder)(nil).MarkUnfinished("a", UnfinishedLimit); err == nil {
+		t.Error("a nil builder accepted a mark")
+	}
+}
+
+func TestReusableItemCarriesWhyTheParentFellShort(t *testing.T) {
+	state := &ResumeState{
+		Items: map[string]ResumeItem{"fp-a": {FilePath: "a.go"}, "fp-b": {FilePath: "b.go"}},
+		Manifest: &RunManifest{Coverage: Coverage{
+			Completed: []CoverageItem{{Fingerprint: "fp-a", Unfinished: UnfinishedLimit}},
+			Reused:    []CoverageItem{{Fingerprint: "fp-b"}},
+		}},
+	}
+	for fingerprint, want := range map[string]Unfinished{"fp-a": UnfinishedLimit, "fp-b": ""} {
+		if item, ok := state.ReusableItem(fingerprint); !ok || item.Unfinished != want {
+			t.Errorf("%s = %+v, %v, want it reusable with %q", fingerprint, item, ok, want)
+		}
 	}
 }

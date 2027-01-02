@@ -146,7 +146,7 @@ Each comment must follow this structure:
 
 Identify the review mode as delegation.
 
-Before reporting, verify that every previewed file is accounted for. Include `total_files`, `reviewed_files`, `skipped_files`, and `coverage_rate` in the summary. A skipped file must include its reason.
+Before reporting, verify that every previewed file is accounted for. Include `total_files`, `reviewed_files`, `skipped_files`, and `coverage_rate` in the summary. A skipped file must include its reason. List the excluded files too, with the reason that preview gave. Only `user_exclude`, `deleted`, `empty`, and `unchanged` files need no review: if any file was skipped or excluded for another reason, don't present the change as fully reviewed.
 
 Group findings by severity:
 

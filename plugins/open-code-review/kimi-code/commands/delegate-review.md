@@ -60,7 +60,7 @@ Then review focusing on: correctness, security, performance, error handling, con
 
 ### Step 4: Report and Fix
 
-Record each previewed `(path, status)` as `reviewed` or `skipped`. Give a reason for every skipped entry, and report `total_files`, `reviewed_files`, `skipped_files`, and `coverage_rate`.
+Record each previewed `(path, status)` as `reviewed` or `skipped`. Give a reason for every skipped entry, and report `total_files`, `reviewed_files`, `skipped_files`, and `coverage_rate`. List the excluded files too, with the reason that preview gave. Only `user_exclude`, `deleted`, `empty`, and `unchanged` files need no review: if any file was skipped or excluded for another reason, don't present the change as fully reviewed.
 
 Classify each issue by severity:
 

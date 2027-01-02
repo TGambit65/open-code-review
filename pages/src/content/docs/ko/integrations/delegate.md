@@ -129,7 +129,7 @@ Git이 종료 코드 0으로 끝나면 파일 전체를 나누어 읽고 리뷰�
 2. 대응하는 Rule Group(2단계)을 리뷰 체크리스트로 삼습니다.
 3. 필요한 만큼 맥락을 탐색하며 꼼꼼히 리뷰합니다.
 
-preview의 각 `(path, status)`를 `reviewed` 또는 `skipped`로 기록하고, 건너뛴 항목에는 사유를 적으세요. 보고서에는 `total_files`, `reviewed_files`, `skipped_files`, `coverage_rate`를 포함하세요.
+preview의 각 `(path, status)`를 `reviewed` 또는 `skipped`로 기록하고, 건너뛴 항목에는 사유를 적으세요. 보고서에는 `total_files`, `reviewed_files`, `skipped_files`, `coverage_rate`를 포함하세요. 제외된 파일도 preview가 알려준 사유와 함께 나열하세요. 리뷰가 필요 없는 파일은 `user_exclude`, `deleted`, `empty`, `unchanged`뿐입니다. 다른 사유로 건너뛰거나 제외한 파일이 있으면 변경 사항 전체를 리뷰했다고 보고하지 마세요.
 
 ### 5단계: 보고 {#step-5-report}
 

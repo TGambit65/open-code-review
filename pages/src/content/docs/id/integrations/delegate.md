@@ -125,7 +125,7 @@ Untuk setiap berkas yang dapat ditinjau:
 2. Gunakan kelompok aturan yang sesuai (langkah 2) sebagai daftar pemeriksaan.
 3. Tinjau secara menyeluruh dan telusuri konteks bila diperlukan.
 
-Catat setiap pasangan `(path, status)` dari pratinjau sebagai `reviewed` atau `skipped`. Cantumkan alasan untuk setiap entri yang dilewati serta laporkan `total_files`, `reviewed_files`, `skipped_files`, dan `coverage_rate`.
+Catat setiap pasangan `(path, status)` dari pratinjau sebagai `reviewed` atau `skipped`. Cantumkan alasan untuk setiap entri yang dilewati serta laporkan `total_files`, `reviewed_files`, `skipped_files`, dan `coverage_rate`. Cantumkan juga berkas yang dikecualikan beserta alasan dari pratinjau. Hanya berkas `user_exclude`, `deleted`, `empty`, dan `unchanged` yang tidak perlu ditinjau: jika ada berkas yang dilewati atau dikecualikan karena alasan lain, jangan nyatakan perubahan itu sudah ditinjau sepenuhnya.
 
 ### Langkah 5 — Laporkan hasilnya {#step-5-report}
 

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -919,6 +920,7 @@ func emitRunResult(
 	traceID := telemetry.TraceIDFromContext(ctx)
 	manifest := ag.RunManifest()
 	analysis := analysisOutputOf(ag)
+	files := fileRecordOf(ag)
 
 	// JSON and SARIF are machine-readable formats written to stdout; they
 	// share the same suppression of trace summaries and early stdout restore.
@@ -926,9 +928,9 @@ func emitRunResult(
 
 	if machineReadable && manifest == nil && len(comments) == 0 && ag.FilesReviewed() == 0 && analysis == nil {
 		if outputFormat == "json" {
-			return outputJSONNoFiles(traceID, llmIdentity, out)
+			return outputJSONNoFiles(traceID, llmIdentity, out, files)
 		}
-		return outputSARIF(nil, Version, ag.Warnings(), manifest, out)
+		return outputSARIF(nil, Version, slices.Concat(ag.Warnings(), coverageWarnings(files)), manifest, out)
 	}
 
 	// Agent-text audiences need stdout back before PrintTraceSummary so the
@@ -940,6 +942,8 @@ func emitRunResult(
 	reviewed := ag.FilesReviewed()
 	if manifest != nil {
 		reviewed = int64(len(manifest.Coverage.Completed) + len(manifest.Coverage.Reused))
+	} else if files != nil {
+		reviewed = int64(files.Reviewed + files.PartlyReviewed)
 	}
 	if !machineReadable {
 		telemetry.PrintTraceSummary(telemetry.TraceSummary{
@@ -956,7 +960,7 @@ func emitRunResult(
 	}
 
 	if outputFormat == "sarif" {
-		return outputSARIF(comments, Version, ag.Warnings(), manifest, out)
+		return outputSARIF(comments, Version, slices.Concat(ag.Warnings(), coverageWarnings(files)), manifest, out)
 	}
 	comments = inCommentSeverityOrder(comments, comments)
 	if outputFormat == "json" {
@@ -971,9 +975,10 @@ func emitRunResult(
 		return outputJSONWithWarnings(comments, ag.Warnings(), reviewed,
 			ag.TotalInputTokens(), ag.TotalOutputTokens(), ag.TotalTokensUsed(),
 			ag.TotalCacheReadTokens(), ag.TotalCacheWriteTokens(), duration,
-			ag.ProjectSummary(), ag.ToolCalls(), ag.ToolFailures(), traceID, resumeInfo, ag.SessionID(), manifest, ag.BudgetExceeded(), llmIdentity, out, retryReport, groups, analysis)
+			ag.ProjectSummary(), ag.ToolCalls(), ag.ToolFailures(), traceID, resumeInfo, ag.SessionID(), manifest, ag.BudgetExceeded(), llmIdentity, out, retryReport, groups, files, analysis)
 	}
-	outputTextWithWarnings(comments, ag.Warnings(), manifest, out)
+	outputTextWithWarnings(comments, ag.Warnings(), manifest, out, files)
+	outputFileRecordText(out, files)
 	// Between the comments/warnings block and the project summary: the report is
 	// run-level diagnostics about how the comments were obtained, so it reads
 	// after them but must not separate the summary from the end of output.

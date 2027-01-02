@@ -45,7 +45,7 @@ type ResumeState struct {
 	// reusable caches the parent manifest's completed and reused fingerprints,
 	// built on first use by ReusableItem. Reuse is decided on one goroutine
 	// before any dispatch begins, so this needs no lock.
-	reusable map[string]bool
+	reusable map[string]CoverageItem
 }
 
 // ResumeItem is a completed file-level checkpoint, keyed by diff fingerprint.
@@ -55,6 +55,8 @@ type ResumeItem struct {
 	NewPath     string
 	Fingerprint string
 	Comments    []model.LlmComment
+	// Unfinished carries over why the parent's review of the file fell short.
+	Unfinished Unfinished
 }
 
 type resumeRecord struct {
@@ -249,21 +251,24 @@ func (s *ResumeState) ReusableItem(fingerprint string) (ResumeItem, bool) {
 	if s.reusable == nil {
 		s.reusable = manifestReusableFingerprints(s.Manifest)
 	}
-	if !s.reusable[fingerprint] {
+	settled, ok := s.reusable[fingerprint]
+	if !ok {
 		return ResumeItem{}, false
 	}
-	return s.Item(fingerprint)
+	item, ok := s.Item(fingerprint)
+	item.Unfinished = settled.Unfinished
+	return item, ok
 }
 
 // manifestReusableFingerprints collects the fingerprints the parent manifest
 // settled as completed or reused. Both count: a parent that itself resumed
 // carries forward results it did not compute, and those are no less final.
-func manifestReusableFingerprints(m *RunManifest) map[string]bool {
-	out := make(map[string]bool, len(m.Coverage.Completed)+len(m.Coverage.Reused))
+func manifestReusableFingerprints(m *RunManifest) map[string]CoverageItem {
+	out := make(map[string]CoverageItem, len(m.Coverage.Completed)+len(m.Coverage.Reused))
 	for _, group := range [][]CoverageItem{m.Coverage.Completed, m.Coverage.Reused} {
 		for _, item := range group {
 			if item.Fingerprint != "" {
-				out[item.Fingerprint] = true
+				out[item.Fingerprint] = item
 			}
 		}
 	}

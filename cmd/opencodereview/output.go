@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/alibaba/open-code-review/internal/agent"
 	"github.com/alibaba/open-code-review/internal/diff"
+	"github.com/alibaba/open-code-review/internal/filerecord"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/llmloop"
 	"github.com/alibaba/open-code-review/internal/model"
@@ -109,9 +111,13 @@ func snapshotOmissionMessages(manifest *session.RunManifest) []string {
 	return messages
 }
 
-func outputTextWithWarnings(comments []model.LlmComment, warnings []agent.AgentWarning, manifest *session.RunManifest, out io.Writer) {
+func outputTextWithWarnings(comments []model.LlmComment, warnings []agent.AgentWarning, manifest *session.RunManifest, out io.Writer, files ...*filerecord.Record) {
+	gap := ""
+	if len(files) > 0 {
+		gap = coverageGap(files[0], manifest, len(comments))
+	}
 	if manifest != nil {
-		fmt.Fprintln(out, manifestMessage(manifest, len(comments)))
+		fmt.Fprintln(out, cmp.Or(gap, manifestMessage(manifest, len(comments))))
 		for _, message := range snapshotOmissionMessages(manifest) {
 			fmt.Fprintln(out, sanitizeTerminal(message))
 		}
@@ -125,7 +131,7 @@ func outputTextWithWarnings(comments []model.LlmComment, warnings []agent.AgentW
 		case hasReviewLimitWarning(warnings):
 			fmt.Fprintln(out, "A review limit was reached before finishing; some findings may be missing (see warnings below).")
 		default:
-			fmt.Fprintln(out, "No comments generated. Looks good to me.")
+			fmt.Fprintln(out, cmp.Or(gap, "No comments generated. Looks good to me."))
 		}
 	} else {
 		for _, c := range comments {
@@ -386,7 +392,8 @@ type jsonOutput struct {
 	SessionID      string                `json:"session_id,omitempty"`
 	Manifest       *session.RunManifest  `json:"manifest,omitempty"`
 	// Omit the report to keep JSON byte-identical for runs without retries.
-	RetryReport *llm.RetryReport `json:"retry_report,omitempty"`
+	RetryReport *llm.RetryReport   `json:"retry_report,omitempty"`
+	Files       *filerecord.Record `json:"files,omitempty"`
 }
 
 func outputJSON(comments []model.LlmComment) error {
@@ -408,7 +415,7 @@ func outputJSONWithWarnings(comments []model.LlmComment, warnings []agent.AgentW
 	duration time.Duration, projectSummary string, toolCalls map[string]int64, toolFailures []llmloop.ToolFailureDetail,
 	traceID string, resumeInfo *agent.ResumeInfo, sessionID string,
 	manifest *session.RunManifest, budgetExceeded bool, llmIdentity *jsonLLMIdentity, out io.Writer,
-	retryReport *llm.RetryReport, groups []agent.FileGroupInfo, analysis ...*analysisOutput) error {
+	retryReport *llm.RetryReport, groups []agent.FileGroupInfo, files *filerecord.Record, analysis ...*analysisOutput) error {
 	publishedWarnings := warningsForOutput(warnings, manifest)
 	payload := jsonOutput{
 		Status:   "success",
@@ -432,11 +439,13 @@ func outputJSONWithWarnings(comments []model.LlmComment, warnings []agent.AgentW
 		SessionID:      sessionID,
 		Manifest:       manifest,
 		RetryReport:    retryReport,
+		Files:          files,
 	}
 	payload.ToolCalls = newJSONToolCalls(toolCalls, toolFailures)
+	gap := coverageGap(files, manifest, len(comments))
 	if manifest != nil {
 		payload.Status = string(manifest.TerminalState)
-		payload.Message = manifestMessage(manifest, len(comments))
+		payload.Message = cmp.Or(gap, manifestMessage(manifest, len(comments)))
 	} else if len(comments) == 0 {
 		switch {
 		case hasSubtaskErrors(warnings):
@@ -444,8 +453,10 @@ func outputJSONWithWarnings(comments []model.LlmComment, warnings []agent.AgentW
 		case hasReviewLimitWarning(warnings):
 			payload.Message = "A review limit was reached before finishing; some findings may be missing."
 		default:
-			payload.Message = "No comments generated. Looks good to me."
+			payload.Message = cmp.Or(gap, "No comments generated. Looks good to me.")
 		}
+	} else {
+		payload.Message = gap
 	}
 	if len(publishedWarnings) > 0 {
 		payload.Warnings = publishedWarnings
@@ -695,7 +706,7 @@ func manifestMessage(manifest *session.RunManifest, findings int) string {
 	}
 }
 
-func outputJSONNoFiles(traceID string, llmIdentity *jsonLLMIdentity, out io.Writer) error {
+func outputJSONNoFiles(traceID string, llmIdentity *jsonLLMIdentity, out io.Writer, files ...*filerecord.Record) error {
 	payload := jsonOutput{
 		Status:    "skipped",
 		LLM:       llmIdentity,
@@ -703,6 +714,9 @@ func outputJSONNoFiles(traceID string, llmIdentity *jsonLLMIdentity, out io.Writ
 		Message:   "No supported files changed.",
 		Comments:  []model.LlmComment{},
 		ToolCalls: newJSONToolCalls(nil, nil),
+	}
+	if len(files) > 0 {
+		payload.Files = files[0]
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")

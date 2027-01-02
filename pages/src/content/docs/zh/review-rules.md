@@ -85,6 +85,8 @@ OCR 用 [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/bmatcuk/doublest
 > 模式匹配**不区分大小写**（匹配前文件路径会被小写化）。不确定时用
 > `ocr rules check <path>` 确认。
 
+如果自定义、项目或全局规则文件含有错误的 glob 语法，例如未闭合的字符类或末尾的转义符，加载时会被拒绝。错误信息会指出文件以及无效的 `include`、`exclude` 或 `rules[].path` 条目。`--exclude` 选项会在 review、scan 或 delegate 开始工作前校验，因此写错的排除模式不会悄悄让文件进入审查。
+
 ### 按 PR 覆盖
 
 ```bash

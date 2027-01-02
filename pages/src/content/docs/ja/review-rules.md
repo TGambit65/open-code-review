@@ -81,6 +81,8 @@ OCR は [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/bmatcuk/doublest
 
 > パターンマッチングは**大文字小文字を区別しません**（マッチング前にファイルパスは小文字化されます）。確信が持てないときは `ocr rules check <path>` で確認してください。
 
+閉じていない文字クラスや末尾のエスケープなど、glob の構文に誤りがあるカスタム、プロジェクト、グローバルのルールファイルは読み込み時に拒否されます。エラーにはファイル名と、無効な `include`、`exclude`、`rules[].path` の項目が表示されます。`--exclude` オプションは review、scan、delegate の処理を始める前に検証されるため、除外パターンの入力ミスで意図しないファイルがレビュー対象になることはありません。
+
 ### PR ごとの上書き
 
 ```bash

@@ -88,6 +88,8 @@ OCR은 [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/bmatcuk/doublesta
 > 패턴은 **대소문자를 가리지 않고** 대조합니다(파일 경로를 소문자로 바꾼 뒤
 > 맞춥니다). 헷갈리면 `ocr rules check <path>`로 확인하세요.
 
+닫히지 않은 문자 클래스나 끝에 남은 이스케이프처럼 glob 문법이 잘못된 사용자 지정, 프로젝트, 전역 규칙 파일은 불러올 때 거부됩니다. 오류 메시지에는 파일 이름과 잘못된 `include`, `exclude`, `rules[].path` 항목이 표시됩니다. `--exclude` 옵션은 review, scan, delegate 작업을 시작하기 전에 검사하므로, 제외 패턴을 잘못 입력해도 파일이 모르는 사이에 리뷰 대상이 되지 않습니다.
+
 ### PR 단위 재정의 {#per-pr-override}
 
 ```bash

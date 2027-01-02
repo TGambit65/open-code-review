@@ -79,6 +79,8 @@ OCR, eşleştirme için [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/
 
 > Eşleştirme **büyük/küçük harfe duyarsızdır**; dosya yolu önce küçük harfe dönüştürülür. Emin değilseniz `ocr rules check <path>` ile doğrulayın.
 
+Kapatılmamış karakter sınıfı veya sonda kalan kaçış karakteri gibi hatalı glob söz dizimi, özel, proje veya genel kural dosyası yüklenirken reddedilir. Hata, dosyayı ve geçersiz `include`, `exclude` veya `rules[].path` girdisini belirtir. `--exclude` seçeneği review, scan veya delegate işi başlamadan doğrulanır; böylece yanlış yazılan bir dışlama, dosyaları sessizce incelemeye almaz.
+
 ### PR'a özel kural kullanma {#per-pr-override}
 
 ```bash

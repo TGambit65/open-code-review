@@ -77,9 +77,12 @@ type meaning struct {
 	detail string
 }
 
+const followedRules = "the review follows these rules, so check the edit to them yourself"
+
 var exclusions = map[model.ExcludeReason]meaning{
 	model.ExcludeUserRule:          {LeftOut, "left out by your own rules"},
 	model.ExcludeChangedRule:       {Missed, "left out by a rule file that this change edits"},
+	model.ExcludeReviewRules:       {Missed, followedRules},
 	model.ExcludeDeleted:           {NotNeeded, "deleted, so there is nothing left to read"},
 	model.ExcludeEmpty:             {NotNeeded, "empty file"},
 	model.ExcludeUnchanged:         {NotNeeded, "renamed or re-marked with no change inside"},
@@ -109,7 +112,7 @@ var reasons = map[string]meaning{
 	ReasonCutShort:     {PartlyReviewed, "the review stopped before it finished"},
 	ReasonLimitReached: {PartlyReviewed, "the review reached its limit and wrapped up early"},
 	ReasonNotStarted:   {Missed, "the run stopped before reaching it"},
-	ReasonReviewRules:  {PartlyReviewed, "the review follows these rules, so check the edit to them yourself"},
+	ReasonReviewRules:  {PartlyReviewed, followedRules},
 	ReasonWaived:       {LeftOut, "waived"},
 	ReasonUnreadable:   {Missed, "the file couldn't be read"},
 	ReasonNotRegular:   {NotNeeded, "a link or submodule, not a file of its own"},

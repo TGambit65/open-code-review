@@ -21,6 +21,14 @@ type name struct {
 	allCaps bool
 	// verb names, such as "validatePassword", are given something else to work on.
 	verb bool
+	// task names, such as "reset-password", say what to do. "test_password" can
+	// also be the password for a test.
+	task bool
+	// settingsOnly names, such as "jdbc.pass", mean something else in code.
+	settingsOnly bool
+	// random names, such as a plain "token", stand next to words as well, so
+	// only a value with digits in it counts.
+	random bool
 }
 
 // credentialWords holds a part of every name parseName accepts.
@@ -32,10 +40,20 @@ var keyOwners = []string{
 	"private", "secret", "service", "session", "shared", "signing", "ssh", "webhook",
 }
 
+// tokenOwners do the same for a "token" made of words: "max tokens" and "pad
+// token" have none.
+var tokenOwners = append([]string{
+	"admin", "bearer", "bot", "github", "gitlab", "id", "npm", "push", "refresh", "registry", "slack", "user",
+}, keyOwners...)
+
+// referrers start the name of a setting that says which secret to use.
+var referrers = []string{"existing", "image", "pull"}
+
 // passOwners do the same for the short form "pass", which is also a verb.
 var passOwners = []string{
 	"admin", "app", "auth", "basic", "db", "database", "ftp", "http", "imap", "ldap", "login", "mail", "mysql", "pg",
 	"postgres", "proxy", "redis", "root", "service", "smtp", "ssh", "sudo", "user",
+	"datasource", "jdbc", "jms", "keystore", "mongo", "rabbitmq", "sftp", "truststore",
 }
 
 // editions are endings that leave a name what it was.
@@ -46,8 +64,8 @@ var editions = []string{
 }
 
 var readingVerbs = []string{
-	"assert", "check", "compare", "confirm", "count", "delete", "expect", "fetch", "find", "forgot", "format", "get", "has",
-	"hide", "is", "load", "lookup", "match", "parse", "read", "remove", "render", "require", "reset", "show", "test",
+	"assert", "check", "compare", "confirm", "count", "decode", "decrypt", "delete", "encode", "encrypt", "enumerate", "expect",
+	"fetch", "find", "forgot", "format", "get", "has", "hash", "hide", "is", "list", "load", "lookup", "match", "parse", "read", "remove", "render", "require", "reset", "show", "test",
 	"use", "validate", "verify",
 }
 
@@ -61,6 +79,7 @@ func parseName(text string) (name, bool) {
 		first = words[0]
 	}
 	n := name{allCaps: text == strings.ToUpper(text), verb: slices.Contains(readingVerbs, first)}
+	n.task = n.verb && first != "test" && first != "confirm"
 	separated := n.allCaps || strings.ContainsAny(text, "_-.")
 	for len(words) > 1 {
 		last := words[len(words)-1]
@@ -87,8 +106,10 @@ func parseName(text string) (name, bool) {
 	case endsWith("password", "passwd", "passphrase", "pwd", "userpas", "dbpas"),
 		last == "pass" && (len(words) == 1 || n.allCaps || slices.Contains(passOwners, owner)):
 		n.kind = "password"
+	case last == "pass" && strings.Contains(text, "."):
+		n.kind, n.settingsOnly = "password", true
 	case endsWith("token"):
-		n.kind = "token"
+		n.kind, n.random = "token", last == "token" && !slices.Contains(tokenOwners, owner)
 	case endsWith("secret", "credential"):
 		n.kind = "secret"
 	case endsWith("apikey", "accesskey", "authkey", "secretkey", "privatekey"), last == "key" && slices.Contains(keyOwners, owner):
@@ -98,6 +119,8 @@ func parseName(text string) (name, bool) {
 	default:
 		return n, false
 	}
+	// Kubernetes writes "secretKey" for the name of an entry in a secret.
+	n.random = n.random || slices.Contains(referrers, first) || text == "secretKey"
 	return n, true
 }
 
@@ -143,6 +166,8 @@ const (
 	// literal is a quoted string in source code, next to many that are no
 	// credential: labels, routes, names of other things.
 	literal values = iota
+	// variableValue belongs to an environment variable or a constant in code.
+	variableValue
 	// setting is a value in a settings file or an environment variable, where a
 	// password name is nearly always followed by the password.
 	setting
@@ -150,11 +175,11 @@ const (
 
 // holds reports whether value, found under n, is a credential to hide.
 func (n name) holds(value string, in values) bool {
-	if !stands(value) {
+	if !stands(value) || n.settingsOnly && in != setting {
 		return false
 	}
 	s := shapeOf(value)
-	if s.nonASCII || isProse(value) {
+	if s.nonASCII || isProse(value, in) {
 		return false
 	}
 	if n.weak {
@@ -162,7 +187,7 @@ func (n name) holds(value string, in values) bool {
 	}
 	if n.kind == "password" {
 		switch {
-		case in == setting:
+		case in != literal:
 			return len(value) >= 4 && s.letter() || len(value) >= 6
 		case len(value) < 6, dottedName.MatchString(value):
 			return false
@@ -171,7 +196,13 @@ func (n name) holds(value string, in values) bool {
 		}
 		return len(value) >= 8 && s.letter() && !strings.Contains(strings.ToLower(value), "pass") && !strings.ContainsAny(value, "-_./: ")
 	}
-	if len(value) < 8 || nameLike(value) || dottedName.MatchString(value) || number.MatchString(value) {
+	if len(value) < 8 || dottedName.MatchString(value) || number.MatchString(value) {
+		return false
+	}
+	if in == setting && !n.random && inWords(value, s) || selfNamed.MatchString(value) {
+		return true
+	}
+	if nameLike(value) {
 		return false
 	}
 	if s.digit {
@@ -180,50 +211,100 @@ func (n name) holds(value string, in values) bool {
 	return s.lower && s.upper && len(value) >= 20 && s.entropy >= 4 && !strings.ContainsAny(value, "_-./: ")
 }
 
-// isProse spots labels and messages, such as "Enter your password".
-func isProse(value string) bool {
-	words := 0
+// inWords reports whether a value made of words can be the secret itself. A
+// path, a file and the name of a variable only say where the secret is.
+func inWords(value string, s shape) bool {
+	return s.letter() && !strings.ContainsAny(value, "/:") && !fileName.MatchString(value) && !constant.MatchString(value)
+}
+
+// isProse spots labels and messages, such as "Enter your password". In a
+// settings file, a few words in lower case can be a passphrase.
+func isProse(value string, in values) bool {
+	words, message := 0, isUpper(value[0])
 	for field := range strings.FieldsSeq(value) {
-		if plainWord.MatchString(strings.Trim(field, ".,!?:'")) {
+		word := strings.Trim(field, ".,!?:'")
+		if plainWord.MatchString(word) {
 			words++
+			word = strings.ToLower(word)
+			message = message || strings.Contains(word, "pass") || messageWords[word]
 		}
 	}
-	return words >= 3
+	return words >= 3 && (in != setting || message)
 }
 
 // filetype is what is known about the file a piece of text comes from.
 type filetype int
 
 const (
-	source filetype = iota
+	// unknown text has no file, or one of a kind that isn't listed here.
+	unknown filetype = iota
+	// code is a programming language.
+	code
+	// quotingCode is code in which backticks hold text. Elsewhere they can run
+	// a command.
+	quotingCode
+	// document files show passwords and commands between backticks.
+	document
 	// lineSettings files give a value the rest of its line.
 	lineSettings
+	// env files do so too, but a shell can read them as commands.
+	env
 	// yaml files do so after a colon, and hold shell commands as well.
 	yaml
+	// terraform files hold expressions next to their settings.
+	terraform
 	// shell files end an unquoted value at the next blank or operator.
 	shell
+	docker
 	markup
 )
 
+func (f filetype) isCode() bool     { return f == code || f == quotingCode }
+func (f filetype) isSettings() bool { return f >= lineSettings }
+
+// quotesWithBackticks reports whether backticks after operator hold text.
+func (f filetype) quotesWithBackticks(operator string) bool {
+	return f == quotingCode || f == document && operator != "="
+}
+
+// extensions lists what belongs to each kind of file.
+var extensions = map[filetype]string{
+	code: ".py .pyi .rb .php .java .kt .kts .groovy .gradle .scala .rs .c .h .cc .cpp .cxx .hpp .hh .m .mm .cs .fs .vb " +
+		".swift .dart .lua .pl .pm .r .jl .ex .exs .erl .clj .sql",
+	quotingCode:  ".js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .astro .go",
+	document:     ".md .mdx .markdown .rst .adoc",
+	lineSettings: ".properties .ini .cnf .toml .npmrc .pypirc .netrc .service .tfvars",
+	env:          ".env .conf .cfg",
+	yaml:         ".yml .yaml",
+	terraform:    ".tf .hcl",
+	shell:        ".sh .bash .zsh .fish .ksh .ps1 .psm1 .bat .cmd .mk",
+	docker:       ".dockerfile",
+	markup:       ".xml .config .csproj .plist .props .xaml",
+}
+
 var (
-	filetypes = map[string]filetype{
-		".yml": yaml, ".yaml": yaml, ".properties": lineSettings, ".ini": lineSettings, ".cfg": lineSettings,
-		".cnf": lineSettings, ".conf": lineSettings, ".toml": lineSettings, ".env": lineSettings, ".npmrc": lineSettings,
-		".pypirc": lineSettings, ".netrc": lineSettings, ".service": lineSettings, ".tfvars": lineSettings,
-		".sh": shell, ".bash": shell, ".zsh": shell, ".fish": shell, ".ps1": shell, ".bat": shell, ".cmd": shell,
-		".dockerfile": shell, ".mk": shell,
-		".xml": markup, ".config": markup, ".csproj": markup, ".plist": markup, ".props": markup, ".xaml": markup,
-	}
-	wholeNames = regexp.MustCompile(`(?i)^(?:dockerfile|containerfile|makefile)(?:\.|$)`)
+	filetypes = func() map[string]filetype {
+		known := map[string]filetype{}
+		for kind, list := range extensions {
+			for extension := range strings.FieldsSeq(list) {
+				known[extension] = kind
+			}
+		}
+		return known
+	}()
+	makefile   = regexp.MustCompile(`(?i)^(?:gnu)?makefile(?:\.|$)`)
+	dockerfile = regexp.MustCompile(`(?i)^(?:dockerfile|containerfile)(?:\.|$)`)
 	dotEnv     = regexp.MustCompile(`(?i)^\.env(?:\.|$)|\.env$`)
 )
 
 func filetypeOf(file string) filetype {
 	base := path.Base(strings.ReplaceAll(strings.TrimSpace(file), `\`, "/"))
-	if dotEnv.MatchString(base) {
-		return lineSettings
-	}
-	if wholeNames.MatchString(base) {
+	switch {
+	case dotEnv.MatchString(base):
+		return env
+	case dockerfile.MatchString(base):
+		return docker
+	case makefile.MatchString(base):
 		return shell
 	}
 	return filetypes[strings.ToLower(path.Ext(base))]

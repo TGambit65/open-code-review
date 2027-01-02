@@ -45,6 +45,7 @@ Gunakan `exclude` untuk melewati berkas. `include` bukan daftar izin: dapat mena
 | **`secret_exclude`** | Tidak perlu tindakan. Path kredensial seperti `.env`, `id_rsa`, dan `.netrc` selalu dikecualikan, sekalipun disertakan secara eksplisit. |
 | **`user_exclude`** | Hapus pola dari daftar `exclude` Anda. |
 | **`changed_rule`** | Perubahan ini juga mengubah berkas aturan yang mengecualikan berkas ini. Tinjau sendiri berkasnya, atau berikan polanya lewat `--exclude` jika memang ingin dikecualikan. |
+| **`review_rules`** | Tinjauan mengambil aturannya dari berkas ini, dan perubahan ini mengubahnya. Periksa sendiri suntingannya, karena tinjauan sudah mengikuti aturan yang baru. |
 | **`unsupported_ext`** | Tambahkan ekstensi ke daftar `include` agar berkas lolos pemeriksaan daftar izin. |
 | **`default_path`** | Berkas cocok dengan pola pengecualian bawaan, seperti pengujian atau kode hasil generator. Tambahkan jalurnya ke `include`. |
 | **`provider_directory`** | Direktori seperti `vendor/` dan `node_modules/` di akar repositori dilewati saat mengambil diff, sebelum `include` diperiksa. |

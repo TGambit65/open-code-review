@@ -925,7 +925,7 @@ func (a *Agent) maybeRunPlan(ctx context.Context, it model.ScanItem, rule string
 
 	replacer := strings.NewReplacer(
 		"{{current_system_date_time}}", a.currentDate,
-		"{{current_file_path}}", template.Inert(it.Path),
+		"{{current_file_path}}", template.InertPath(it.Path),
 		"{{system_rule}}", rule,
 		"{{file_content}}", template.Inert(it.Content),
 	)
@@ -1269,7 +1269,7 @@ func (a *Agent) renderMessages(it model.ScanItem, rule, planGuidance string) []l
 	replacer := strings.NewReplacer(
 		"{{plan_guidance}}", template.Inert(planGuidance),
 		"{{current_system_date_time}}", a.currentDate,
-		"{{current_file_path}}", template.Inert(it.Path),
+		"{{current_file_path}}", template.InertPath(it.Path),
 		"{{system_rule}}", rule,
 		"{{change_files}}", changeFilesScanLiteral,
 		"{{file_content}}", template.Inert(it.Content),

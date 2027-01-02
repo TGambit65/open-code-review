@@ -120,6 +120,16 @@ OCR tidak meninjau path rahasia bawaan berikut (lihat [`internal/config/allowlis
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 `.env` dan semua varian `.env.*` juga dianggap sebagai path rahasia, kecuali templat `.env.example`, `.env.sample`, dan `.env.template`.
 
@@ -248,6 +258,8 @@ Daftar pengecualian bawaan (lihat [`internal/config/allowlist/default_exclude_pa
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+Pola ini dicocokkan tanpa membedakan huruf besar dan kecil, dengan satu penyempurnaan: jika nama berkas dalam pola terdiri dari `*` diikuti kata yang diawali huruf besar (`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`), kata itu harus memulai kata baru dalam nama berkas. `FooTest.java`, `FooTEST.java`, `foo_test.java` dikecualikan; `Contest.java`, `Latest.swift`, `Aspec.hs` tetap ditinjau.
 
 `**/build/**` dan `**/bin/**` sengaja tidak dimasukkan karena proyek dapat menyimpan kode yang ditulis langsung di kedua direktori itu.
 

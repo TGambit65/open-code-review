@@ -131,6 +131,16 @@ Os caminhos de segredos embutidos não são revisados (veja
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 `.env` e qualquer variante `.env.*` também são tratados como caminhos de segredos, exceto os templates `.env.example`, `.env.sample` e `.env.template`.
 
@@ -262,6 +272,11 @@ caches e artefatos de build:
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+Esses padrões não diferenciam maiúsculas de minúsculas, com um refinamento: quando o nome do arquivo no
+padrão é `*` seguido de uma palavra com inicial maiúscula (`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`),
+essa palavra precisa iniciar uma nova palavra no nome do arquivo. `FooTest.java`, `FooTEST.java` e
+`foo_test.java` são excluídos; `Contest.java`, `Latest.swift` e `Aspec.hs` continuam na revisão.
 
 `**/build/**` e `**/bin/**` ficam de fora de propósito: há projetos que guardam
 código escrito à mão nos dois.

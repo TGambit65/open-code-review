@@ -40,7 +40,7 @@ func gappyReview() *recordingProvider {
 		{ItemID: "c", Path: "pay_test.go", ExcludeReason: model.ExcludeDefaultPath},
 		{ItemID: "d", Path: "gone.go", ExcludeReason: model.ExcludeDeleted},
 	}
-	return &recordingProvider{mockResultProvider: mockResultProvider{manifest: manifest}, files: filerecord.FromManifest(manifest)}
+	return &recordingProvider{mockResultProvider: mockResultProvider{manifest: manifest}, files: filerecord.FromManifest(manifest, nil)}
 }
 
 func assertNoAllClear(t *testing.T, out string) {
@@ -92,7 +92,7 @@ func TestUnfinishedReviewSaysSo(t *testing.T) {
 
 func TestFinishedReviewKeepsItsAllClear(t *testing.T) {
 	manifest := mockManifest(session.StateComplete)
-	p := &recordingProvider{mockResultProvider: mockResultProvider{manifest: manifest}, files: filerecord.FromManifest(manifest)}
+	p := &recordingProvider{mockResultProvider: mockResultProvider{manifest: manifest}, files: filerecord.FromManifest(manifest, nil)}
 	out := emitted(t, p, nil, "text")
 	if !strings.Contains(out, "Review complete") || strings.Contains(out, "Files:") {
 		t.Errorf("output = %q, want the plain all-clear", out)

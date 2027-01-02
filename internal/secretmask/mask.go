@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 const (
@@ -225,10 +226,32 @@ func (m *Masker) share(value string, quoted bool) {
 func (m *Masker) hideNamed(kind, value string) string {
 	value = unescapeHTML.Replace(value)
 	holder := m.hide(kind, value)
-	if len(value) >= minSharedLen && looksRandom(value) && !strings.ContainsAny(value, "(){}[];,<>\"' \\") {
+	if len(value) >= minSharedLen && looksRandom(value) && !couldBeCode(value) {
 		m.share(value, true)
 	}
 	return holder
+}
+
+// couldBeCode reports whether value holds a sign that can end a string or start
+// a command. Whether it does depends on lines that a diff may not even show.
+func couldBeCode(value string) bool {
+	return strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(";&|<>(){}[],'\"`\\*#", r)
+	})
+}
+
+// unclearLines returns the lines of text, counted from 0, where MaskFile hides
+// a value that could also be code.
+func (m *Masker) unclearLines(file, text string) []int {
+	var lines []int
+	for i, line := range strings.Split(m.MaskFile(file, text), "\n") {
+		if slices.ContainsFunc(placeholder.FindAllString(line, -1), func(holder string) bool {
+			return couldBeCode(m.byHolder[holder])
+		}) {
+			lines = append(lines, i)
+		}
+	}
+	return lines
 }
 
 // unescapeHTML undoes what the JSON encoder does to these characters, so that a

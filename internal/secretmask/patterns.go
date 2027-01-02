@@ -22,8 +22,6 @@ type tokenRule struct {
 	named bool
 }
 
-const urlUser = `[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@'"` + "`" + `\\]*`
-
 var tokenRules = []tokenRule{
 	{kind: "aws-access-key", hint: "a", pattern: regexp.MustCompile(`\b((?:AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b`)},
 	{kind: "github-token", hint: "gh", pattern: regexp.MustCompile(`\b(gh[opsur]_[A-Za-z0-9]{36,255})\b`), check: looksGenerated},
@@ -56,12 +54,6 @@ var tokenRules = []tokenRule{
 	{kind: "jwt", hint: "eyj", pattern: regexp.MustCompile(`\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,})`)},
 	{kind: "authorization", hint: "bearer", pattern: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{16,})`), check: looksRandom, named: true},
 	{kind: "authorization", hint: "basic", pattern: regexp.MustCompile(`(?i)\bauthorization\b[^A-Za-z0-9]{1,8}basic\s+([A-Za-z0-9+/=]{8,})`), named: true},
-	// A password can hold an @, and careless ones a slash.
-	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(urlUser + `:([^\s'"` + "`" + `\\<>/?#]{3,})@[A-Za-z0-9\[$]`), check: urlPassword, named: true},
-	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(urlUser + `:([^\s'"` + "`" + `\\<>@]{3,})@[A-Za-z0-9\[$]`), check: urlPassword, named: true},
-	{kind: "password", hint: "curl", pattern: regexp.MustCompile(`\bcurl\b[^\n]*?\s(?:-u|--user)[ =]*["']?[^\s:"']+:([^\s"'\\]{3,})`), check: urlPassword, named: true},
-	{kind: "password", hint: "mysql", pattern: regexp.MustCompile(`\bmysql(?:dump|admin|import)?\b[^\n|;&]*?\s-p([^\s"'\\|;&]{4,})`), check: urlPassword, named: true},
-	{kind: "password", hint: "identified", pattern: regexp.MustCompile(`(?i)\b(?:user|grant)\b[^\n]*?\bidentified\s+(?:with\s+\S+\s+)?by\s+\\*["']([^\s"'\\]{4,})`), check: urlPassword, named: true},
 }
 
 var (
@@ -144,12 +136,18 @@ func stands(value string) bool {
 		!validation.MatchString(value) && !expression.MatchString(value) && !isPath(value) && !isCode(value)
 }
 
+// joins are the operators that put strings together.
+const joins = "+.,&|"
+
 // isCode spots a value that runs over the end of its string or comment, as in
 // /* password: " */ run(x) /* " */, or that something else can run. What it holds
 // is for the reviewer to see.
 func isCode(value string) bool {
 	if strings.Contains(value, "*/") || strings.Contains(value, "/*") || call.MatchString(value) || command.MatchString(value) {
 		return true
+	}
+	if len(value) > 1 && strings.IndexByte(joins, value[0]) >= 0 && strings.IndexByte(joins, value[len(value)-1]) >= 0 {
+		return true // it stands between two strings
 	}
 	return strings.ContainsAny(value, " \t\"'") && strings.ContainsAny(value, "(){}[];=|&")
 }
@@ -189,7 +187,7 @@ func camelName(value string) bool {
 }
 
 func isPath(value string) bool {
-	trimmed := strings.TrimLeft(query.ReplaceAllString(value, ""), ".~")
+	trimmed := strings.TrimLeft(query.ReplaceAllString(value, ""), ".~#")
 	if !strings.HasPrefix(trimmed, "/") {
 		return false
 	}
@@ -243,18 +241,4 @@ func looksRandom(value string) bool {
 func looksGenerated(value string) bool {
 	s := shapeOf(value)
 	return s.digit && s.letter() && s.entropy >= 3.5
-}
-
-// urlPassword skips the words documentation writes in user:password@host, and
-// the port and path of an address that has an @ further on.
-func urlPassword(value string) bool {
-	word := strings.ToLower(strings.Trim(value, "[]"))
-	switch word {
-	case "pass", "pwd", "pw", "x-oauth-basic":
-		return false
-	}
-	if port, _, hasPath := strings.Cut(value, "/"); hasPath && strings.Trim(port, "0123456789") == "" {
-		return false
-	}
-	return stands(word) && stands(value)
 }

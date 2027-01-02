@@ -46,6 +46,7 @@ ocr review --preview
 | **`user_exclude`** | 从你的 `exclude` 列表移除该模式。 |
 | **`changed_rule`** | 排除该文件的规则文件也在本次变更中被修改。请自行审查该文件；如果确实要排除它，请用 `--exclude` 传入该模式。 |
 | **`review_rules`** | 本次审查的规则来自该文件，而本次变更修改了它。请自行检查这处修改，因为审查已经在按新规则执行。 |
+| **`hidden_value`** | 一个看起来像密码的值已对 AI 隐藏，但它也可能是代码。审查没有看到这段内容，请自行检查所列的行。 |
 | **`unsupported_ext`** | 把扩展名加入你的 `include` 列表以绕过白名单门。 |
 | **`default_path`** | 命中默认排除模式，例如测试文件或生成代码。需要审查时，将路径加入 `include`。 |
 | **`provider_directory`** | 获取 diff 时已跳过仓库根目录下的 `vendor/`、`node_modules/` 等目录，`include` 无法覆盖。 |

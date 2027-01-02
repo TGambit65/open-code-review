@@ -5,6 +5,7 @@ package secretmask
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -249,6 +250,60 @@ func TestClientMasksEveryPartOfARequest(t *testing.T) {
 	}
 	if got := RestoreCode(inner, quoted, line); got != quoted {
 		t.Errorf("RestoreCode without masking = %q", got)
+	}
+}
+
+func TestUnclearLinesAreThoseThatCouldBeCode(t *testing.T) {
+	for _, line := range []string{
+		`PASSWORD='b9c8;./other.sh;'x'`,
+		`PASSWORD=" other1 "`,
+		"PASSWORD='b9c8`other`'x'",
+		`curl -u 'a:b9c8;./other.sh;'x'`,
+		`mysql -p"b9c8|./other.sh|"x"`,
+		`PASSWORD='b9c8&./other.sh&'x'`,
+		`PASSWORD='b9c8>other.conf'`,
+		`PASSWORD='}else{b9=1}x='`,
+		`PASSWORD='b9c8#'; check`,
+	} {
+		for _, prefix := range []string{"", "+", "-", " ", "12|"} {
+			text := prefix + "x='\n" + prefix + line + "\n" + prefix + "done\n"
+			if masked := New().MaskFile("setup.sh", text); !strings.Contains(masked, "[MASKED_SECRET_") {
+				continue // what the AI sees in full needs no one to check it
+			}
+			if got := UnclearLines(Wrap(nil), "setup.sh", text); !slices.Equal(got, []int{1}) {
+				t.Errorf("UnclearLines(%q) = %v, want the second line", text, got)
+			}
+			if got := UnclearLines(nil, "setup.sh", text); got != nil {
+				t.Errorf("UnclearLines without masking = %v", got)
+			}
+		}
+	}
+	for _, line := range []string{
+		`PASSWORD='Tr0ub4dor.3xyz'`,
+		`api_key = "q9W8e7R6t5Y4u3I2o1P0"`,
+		`token: ghp_q9W8e7R6t5Y4u3I2o1P0a9S8d7F6g5H4j3K2`,
+		`postgres://app:Tr0ub4dor.3xyz@db/app`,
+		"password = \"[MASKED_SECRET_1:password]\"",
+		`if ready; then ./other.sh; fi`,
+	} {
+		if got := UnclearLines(Wrap(nil), "setup.sh", line); got != nil {
+			t.Errorf("UnclearLines(%q) = %v, want none", line, got)
+		}
+	}
+}
+
+// Nothing that could be code may be hidden again in a file that gives no reason
+// to, since only the file where it was found is reported.
+func TestMaskSharesNoValueThatCouldBeCode(t *testing.T) {
+	m := New()
+	for _, sign := range []string{"&", "|!", "*", "#", ";"} {
+		value := "q9W8e7R6" + sign + "t5Y4u3I2o1P0"
+		if masked := m.MaskFile("a.py", `password = "`+value+`"`); strings.Contains(masked, value) {
+			t.Fatalf("%q was not hidden at all", value)
+		}
+		if text := `run("` + value + `")`; m.Mask(text) != text {
+			t.Errorf("Mask(%q) = %q", text, m.Mask(text))
+		}
 	}
 }
 

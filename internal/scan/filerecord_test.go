@@ -18,6 +18,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/llmloop"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/tool"
 )
@@ -154,6 +155,40 @@ func TestResumedScanStaysUnfinished(t *testing.T) {
 		record := a.FileRecord()
 		if record.Complete || record.Reviewed != 1 || record.Files[0].Path != "late.go" || record.Files[0].Reason != filerecord.ReasonLimitReached {
 			t.Errorf("run %d: record = %+v, want late.go cut off at its limit", run, record)
+		}
+		if run > 0 && len(client.calls) != 0 {
+			t.Errorf("run %d reviewed %v again", run, client.calls)
+		}
+		var err error
+		if resume, err = session.LoadResumeState(repo, a.SessionID()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestScanNamesLinesWithUnclearHiddenValues(t *testing.T) {
+	t.Setenv("OCR_HOME", t.TempDir())
+	repo := initTestRepo(t)
+	writeFile(t, repo, "setup.sh", []byte("#!/bin/sh\nx='\nPASSWORD='b9c8;./other.sh;'x'\n"))
+	writeFile(t, repo, "plain.sh", []byte("PASSWORD='Tr0ub4dor.3xyz'\n"))
+	gitCommit(t, repo, "files")
+
+	tpl := makeTemplateWithFullScan()
+	var resume *session.ResumeState
+	for run := range 2 {
+		comments := tool.NewCommentCollector()
+		client := &perFileClient{comments: comments, calls: map[string]int{}}
+		a := NewAgent(Args{
+			RepoDir: repo, Template: tpl, LLMClient: secretmask.Wrap(client), CommentCollector: comments, Tools: tool.NewRegistry(),
+			MainToolDefs:   []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
+			MaxConcurrency: 1, SkipPlan: true, SkipDedup: true, SkipSummary: true, Resume: resume,
+		})
+		if _, err := a.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		record := a.FileRecord()
+		if first := record.Files[0]; record.Complete || record.Reviewed != 1 || first.Path != "setup.sh" || !slices.Equal(first.Lines, []int{3}) {
+			t.Errorf("run %d: record = %+v, want line 3 of setup.sh left to a person", run, record)
 		}
 		if run > 0 && len(client.calls) != 0 {
 			t.Errorf("run %d reviewed %v again", run, client.calls)

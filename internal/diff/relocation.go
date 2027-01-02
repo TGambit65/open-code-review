@@ -99,13 +99,15 @@ func ReLocateComment(
 // Returns empty string if no code block is found.
 func extractCodeBlock(text string) string {
 	lines := strings.Split(text, "\n")
-	fenceLen := 0
+	fenceLen, loose := 0, false
 	var body []string
 	for _, raw := range lines {
 		line := strings.TrimSuffix(raw, "\r")
 		if fenceLen == 0 {
 			if n, ok := openingBacktickFence(line); ok {
 				fenceLen = n
+			} else if strings.Contains(line, "```") {
+				loose = true
 			}
 			continue
 		}
@@ -114,7 +116,23 @@ func extractCodeBlock(text string) string {
 		}
 		body = append(body, line)
 	}
+	if loose {
+		return looseCodeBlock(text)
+	}
 	return ""
+}
+
+// looseCodeBlock reads a block whose opening fence is not at the start of a
+// line, such as one inside a list item or right after a sentence. A wrong guess
+// does no harm: the code still has to match the diff to move a comment.
+func looseCodeBlock(text string) string {
+	_, rest, _ := strings.Cut(text, "```")
+	_, rest, _ = strings.Cut(rest, "\n")
+	body, _, closed := strings.Cut(rest, "```")
+	if !closed {
+		return ""
+	}
+	return strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
 }
 
 func trimBlankLines(s string) string {

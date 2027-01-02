@@ -113,6 +113,8 @@ func TestSplitPaths(t *testing.T) {
 		{"multiple", "a.go,b.go,c.go", []string{"a.go", "b.go", "c.go"}},
 		{"trims whitespace", "  a.go ,  b.go  ", []string{"a.go", "b.go"}},
 		{"drops empty segments", "a.go,,b.go,", []string{"a.go", "b.go"}},
+		{"keeps brace alternatives together", "**/*.{ts,js}, a/{b,{c,d}}/**,e.go", []string{"**/*.{ts,js}", "a/{b,{c,d}}/**", "e.go"}},
+		{"closing brace alone", "a},b.go", []string{"a}", "b.go"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

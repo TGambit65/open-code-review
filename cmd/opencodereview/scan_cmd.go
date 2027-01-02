@@ -92,11 +92,22 @@ func init() {
 	registerScanFlags(scanCmd, &scanOpts)
 }
 
+// splitPaths splits a comma-separated list. A comma inside braces belongs to the
+// pattern, as in "**/*.{ts,js}".
 func splitPaths(raw string) []string {
 	if raw == "" {
 		return nil
 	}
-	parts := strings.Split(raw, ",")
+	depth := 0
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case '{':
+			depth++
+		case '}':
+			depth = max(0, depth-1)
+		}
+		return r == ',' && depth == 0
+	})
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)

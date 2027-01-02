@@ -331,8 +331,23 @@ func TestExtractCodeBlock(t *testing.T) {
 			"foo",
 		},
 		{
-			"four-space indented block is not a fence",
+			"fence inside a list item",
 			"    ```go\n    foo\n    ```",
+			"foo",
+		},
+		{
+			"fence indented by a tab",
+			"1. Here:\n\t```go\n\tfoo()\n\t```",
+			"foo()",
+		},
+		{
+			"fence right after a sentence",
+			"The code is ```go\r\nfoo()\r\nbar()\r\n```",
+			"foo()\nbar()",
+		},
+		{
+			"inline backticks only",
+			"Use ``` to open\na block",
 			"",
 		},
 		{

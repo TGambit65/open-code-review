@@ -513,8 +513,8 @@ func TestProgramReview(t *testing.T) {
 		problem        string
 		limited        bool
 	}{
-		"complete": {stdout: `{"status":"complete","comments":[{"path":"a.go","start_line":4,"end_line":5,"content":"zero"}],"llm":{"model":"m"},"summary":{"total_tokens":7},"files":{"partly_reviewed":1,"files":[
-			{"path":"a.go","state":"partly_reviewed"},{"path":"b.go","state":"missed"},{"path":"c.go","state":"left_out"},{"path":"d.lock","state":"code_only"},{"path":"e.go","state":"not_needed"}]}}`},
+		"complete": {stdout: `{"status":"complete","comments":[{"path":"a.go","start_line":4,"end_line":5,"content":"zero"}],"llm":{"model":"m"},"summary":{"total_tokens":7},"files":{"partly_reviewed":2,"files":[
+			{"path":"a.go","state":"partly_reviewed","reason":"cut_short"},{"path":"f.go","state":"partly_reviewed","reason":"hidden_value"},{"path":"b.go","state":"missed"},{"path":"c.go","state":"left_out"},{"path":"d.lock","state":"code_only"},{"path":"e.go","state":"not_needed"}]}}`},
 		"no file record":     {stdout: `{"status":"success","comments":[]}`},
 		"skipped":            {stdout: `{"status":"skipped","message":"No supported files changed.","comments":[]}`, problem: "No supported files changed."},
 		"failed":             {stdout: `{"status":"failed","message":"Review failed."}`, exit: 1, problem: "Review failed."},

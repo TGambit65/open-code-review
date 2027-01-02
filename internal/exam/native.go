@@ -61,10 +61,10 @@ type output struct {
 	} `json:"summary"`
 	// Files is missing from builds that keep no record of every file.
 	Files *struct {
-		PartlyReviewed int `json:"partly_reviewed"`
-		Files          []struct {
-			Path  string           `json:"path"`
-			State filerecord.State `json:"state"`
+		Files []struct {
+			Path   string           `json:"path"`
+			State  filerecord.State `json:"state"`
+			Reason string           `json:"reason"`
 		} `json:"files"`
 	} `json:"files"`
 	Retries struct {
@@ -130,8 +130,11 @@ func (p Program) Review(ctx context.Context, dir string, q *Question) (Answer, e
 	}
 	answer := Answer{Comments: out.Comments, NoFileRecord: out.Files == nil, Model: out.LLM.Model, Tokens: out.Summary.TotalTokens}
 	if out.Files != nil {
-		answer.CutShort = out.Files.PartlyReviewed
 		for _, file := range out.Files.Files {
+			// A review with only a hidden value left to check still ran to its end.
+			if file.State == filerecord.PartlyReviewed && file.Reason != filerecord.ReasonHiddenValue {
+				answer.CutShort++
+			}
 			if slices.Contains([]filerecord.State{filerecord.Missed, filerecord.LeftOut, filerecord.CodeOnly}, file.State) {
 				answer.NotRead = append(answer.NotRead, file.Path)
 			}

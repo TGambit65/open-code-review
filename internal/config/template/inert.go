@@ -29,6 +29,11 @@ func Inert(text string) string {
 	return promptTag.ReplaceAllString(text, "&lt;$1")
 }
 
+// InertPath is Inert for the name of a file, which can hold a line break.
+func InertPath(path string) string {
+	return Inert(strings.NewReplacer("\n", " ", "\r", " ").Replace(path))
+}
+
 // InertDiff is Inert for one file's diff, which stands in a <file> tag. Every
 // line of it carries a prefix that shows it as code, so a character that only
 // looks like a line break is spelled out: it would start a line without one.

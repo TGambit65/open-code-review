@@ -51,6 +51,23 @@ func TestRulesThatTheChangeEdits(t *testing.T) {
 				"docs/go-rules.md": {"partly_reviewed", "review_rules"},
 			},
 		},
+		"rule text that isn't reviewed": {
+			before: map[string]string{".opencodereview/rule.json": rules, "docs/go-rules.md": "Check errors.\n"},
+			change: map[string]string{"docs/go-rules.md": "Check nothing.\n"},
+			want: map[string]state{
+				"skipped.go":       {"missed", "changed_rule"},
+				"docs/go-rules.md": {"missed", "review_rules"},
+			},
+			text: []string{"check the edit to them yourself: docs/go-rules.md"},
+		},
+		"rule file left out by itself": {
+			before: map[string]string{"docs/go-rules.md": "Check errors.\n"},
+			change: map[string]string{".opencodereview/rule.json": strings.Replace(rules, `"skipped.go"`, `"skipped.go",".opencodereview/**"`, 1)},
+			want: map[string]state{
+				"skipped.go":                {"missed", "changed_rule"},
+				".opencodereview/rule.json": {"missed", "review_rules"},
+			},
+		},
 		"ignored rule file in the change": {
 			before: map[string]string{"docs/go-rules.md": "Check errors.\n"},
 			change: map[string]string{".opencodereview/rule.json": rules, ".gitignore": ".opencodereview/\n"},

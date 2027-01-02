@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/alibaba/open-code-review/internal/llm"
 )
@@ -256,5 +257,29 @@ func BenchmarkMaskLargeConversation(b *testing.B) {
 	b.SetBytes(int64(len(text)))
 	for b.Loop() {
 		New().Mask(text)
+	}
+}
+
+// A minified file is one long line, and every name in it is looked at.
+func TestMaskTimeGrowsWithTheText(t *testing.T) {
+	for name, part := range map[string]string{
+		"names":         "token=",
+		"open quotes":   `password:"a\"b ${api_key:-x <secret>y `,
+		"escaped in it": `token=a\u0026`,
+	} {
+		took := func(size int) time.Duration {
+			line := strings.Repeat(part, size/len(part))
+			best := time.Hour
+			for range 3 {
+				start := time.Now()
+				New().Mask(line)
+				best = min(best, time.Since(start))
+			}
+			return best
+		}
+		small, large := took(20<<10), took(160<<10)
+		if large > 30*small && large > 500*time.Millisecond {
+			t.Errorf("%s: %v for 20 KB, %v for 160 KB", name, small, large)
+		}
 	}
 }

@@ -45,6 +45,7 @@ Use `exclude` para ignorar arquivos. `include` não restringe a seleção: inclu
 | **`secret_exclude`** | Nada a fazer: caminhos de credenciais como `.env`, `id_rsa` e `.netrc` nunca são revisáveis, mesmo quando incluídos. |
 | **`user_exclude`** | Remova o padrão da sua lista `exclude`. |
 | **`changed_rule`** | A alteração também edita o arquivo de regras que exclui este arquivo. Revise-o você mesmo ou passe o padrão com `--exclude` se quiser mesmo excluí-lo. |
+| **`review_rules`** | A revisão tira as próprias regras deste arquivo, e a alteração o edita. Confira a edição você mesmo, pois a revisão já segue as regras novas. |
 | **`unsupported_ext`** | Adicione a extensão à sua lista `include` para contornar a lista de permissões. |
 | **`default_path`** | O arquivo corresponde a uma exclusão padrão, como um teste ou código gerado. Adicione o caminho a `include`. |
 | **`provider_directory`** | Diretórios como `vendor/` e `node_modules/` na raiz do repositório são ignorados ao obter o diff, antes de avaliar `include`. |

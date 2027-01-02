@@ -84,14 +84,14 @@ var examGradeCmd = &cobra.Command{
 }
 
 var examDecideCmd = &cobra.Command{
-	Use:   "decide <dir> <finding> <bug, fair or wrong>",
+	Use:   "decide <dir> <finding> <answer>",
 	Short: "Say what one finding is about when its words don't",
 	Long: `Say what one finding is about when its words don't.
 
 Grading looks for words, so a right finding in other words ends up under "To
-check by hand". Name the finding by its number in the report, and the planted bug
-it is about. Use "fair" for a remark that is fine but about something else,
-"wrong" for a false alarm, and "undo" to go back to the words.`,
+check by hand". Name the finding by its number in the report, and answer with the
+planted bug that it is about. Answer "fair" for a remark that is fine but about
+something else, "wrong" for a false alarm, and "undo" to go back to the words.`,
 	Example: `  ocr exam decide before c07.2 double-refund
   ocr exam decide before c07.2 undo`,
 	Args: exactArgs(3),

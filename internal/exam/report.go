@@ -214,7 +214,7 @@ func (r *Report) Text() string {
 	})
 	r.list(&b, "No answer", nil)
 	if r.Bugs.Undecided > 0 {
-		b.WriteString("\nTo settle a finding: ocr exam decide <dir> <number> <bug, fair or wrong>\n")
+		b.WriteString("\nTo settle a finding: ocr exam decide <dir> <finding> <the bug, fair or wrong>\n")
 	}
 	return b.String()
 }

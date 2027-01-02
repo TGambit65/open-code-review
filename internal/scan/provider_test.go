@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alibaba/open-code-review/internal/filerecord"
 	"github.com/alibaba/open-code-review/internal/model"
 )
 
@@ -253,6 +254,51 @@ func TestProvider_Enumerate_NonGitDirectory(t *testing.T) {
 	want := []string{".gitignore", "logs/keep.log", "main.go", "pkg/util.go"}
 	if !reflect.DeepEqual(paths, want) {
 		t.Errorf("paths = %v, want %v (ignored.txt must be filtered by .gitignore, node_modules/* by ExcludedDirs)", paths, want)
+	}
+}
+
+// What the walk leaves out must be on record, as it is in a Git repository.
+func TestProvider_Enumerate_NonGitDirectoryRecordsSkips(t *testing.T) {
+	repo := t.TempDir()
+	for _, file := range []string{"main.go", "debug.log", "vendor/lib/x.go", "dist/app.js", ".svn/entries"} {
+		writeFile(t, repo, file, []byte("package x\n"))
+	}
+	writeFile(t, repo, ".gitignore", []byte("*.log\ndist/\n"))
+	want := map[string]string{
+		"debug.log": "gitignore",
+		"vendor/":   "provider_directory",
+		"dist/":     "gitignore",
+	}
+	if err := os.Symlink("main.go", filepath.Join(repo, "link.go")); err == nil {
+		want["link.go"] = filerecord.ReasonNotRegular
+	}
+	if locked := filepath.Join(repo, "locked"); os.Mkdir(locked, 0) == nil {
+		if _, err := os.ReadDir(locked); err != nil {
+			want["locked/"] = filerecord.ReasonUnreadable
+		}
+	}
+
+	skips := func(paths ...string) map[string]string {
+		t.Helper()
+		provider := NewProvider(repo, paths, nil, 0)
+		if _, err := provider.Enumerate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, file := range provider.Skipped {
+			got[file.Path] = file.Reason
+		}
+		return got
+	}
+	if got := skips(); !reflect.DeepEqual(got, want) {
+		t.Errorf("skipped = %v, want %v", got, want)
+	}
+	if got := skips("vendor/lib"); !reflect.DeepEqual(got, map[string]string{"vendor/": "provider_directory"}) {
+		t.Errorf("skipped under vendor/lib = %v, want the folder it is in", got)
+	}
+
+	if _, err := NewProvider(filepath.Join(repo, "gone"), nil, nil, 0).Enumerate(t.Context()); err == nil {
+		t.Error("a folder that can't be read must not pass for an empty one")
 	}
 }
 

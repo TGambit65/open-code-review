@@ -118,7 +118,7 @@ ocr review --from main --resume <session-id>
 ocr review --format json --audience agent -o review.json
 ```
 
-최종 보고서는 JSON 객체 하나입니다. `comments`가 비어도 완료를 뜻하지 않습니다. `status`와 `summary.files_reviewed`를 확인하세요. 건너뛴 경우 `summary`나 `manifest`가 없을 수 있습니다. 미리 보기는 형식이 다릅니다.
+최종 보고서는 JSON 객체 하나입니다. `comments`가 비어도 완료를 뜻하지 않습니다. `status`와 `files.complete`를 확인하세요. 건너뛴 경우 `summary`나 `manifest`가 없을 수 있습니다. 미리 보기는 형식이 다릅니다.
 
 | 필드 | 설명 |
 | --- | --- |
@@ -126,6 +126,7 @@ ocr review --format json --audience agent -o review.json
 | `comments[]` | `path`, `start_line`, `end_line`, `content` · 선택: `severity`, `category`, `existing_code`, `suggestion_code` |
 | `summary` | `files_reviewed`, `comments`, `input_tokens`, `output_tokens`, `total_tokens`, `cache_read_tokens`, `cache_write_tokens`, `elapsed`, `budget_exceeded` |
 | `manifest.coverage` | `selected`, `completed`, `reused`, `failed`, `excluded`, `waived` |
+| `files` | `complete`, `total`, `reviewed`, `partly_reviewed`, `code_only`, `missed`, `left_out`, `not_needed`, `files[]` → `path`, `old_path`, `state`, `reason`, `detail`, `lines` |
 | `tool_calls` | `total`, `by_tool`, `failure`, `failure_by_tool`, `failure_details` |
 | `session_id`, `resume` | `--resume <session-id>` · `resumed_from`, `reused_files`, `rerun_files`, `previous_model`, `current_model` |
 | `llm`, `trace_id` | `llm.model`, `llm.provider` · OpenTelemetry |

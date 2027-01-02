@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/session"
@@ -58,19 +59,19 @@ func buildConfirmedCommentsBlock(comments []model.LlmComment) string {
 		"Continue reviewing all files in <review_files> and report any other real issues you find.\n\n")
 	sb.WriteString("<confirmed_findings>\n")
 	for i, cm := range comments {
-		sb.WriteString(fmt.Sprintf("%d. %s\n", i+1, cm.Path))
+		sb.WriteString(fmt.Sprintf("%d. %s\n", i+1, template.Inert(cm.Path)))
 		if cm.ExistingCode != "" {
 			code := flattenOneLine(cm.ExistingCode)
 			if runes := []rune(code); len(runes) > confirmedMaxExistingCode {
 				code = string(runes[:confirmedMaxExistingCode]) + "..."
 			}
-			sb.WriteString(fmt.Sprintf("   code: %s\n", code))
+			sb.WriteString(fmt.Sprintf("   code: %s\n", template.Inert(code)))
 		}
 		content := flattenOneLine(cm.Content)
 		if runes := []rune(content); len(runes) > confirmedMaxContent {
 			content = string(runes[:confirmedMaxContent]) + "..."
 		}
-		sb.WriteString(fmt.Sprintf("   issue: %s\n", content))
+		sb.WriteString(fmt.Sprintf("   issue: %s\n", template.Inert(content)))
 	}
 	sb.WriteString("</confirmed_findings>")
 	return sb.String()

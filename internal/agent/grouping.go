@@ -15,6 +15,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
@@ -116,6 +117,7 @@ func groupDiffs(ctx context.Context, diffs []model.Diff, client llm.LLMClient, m
 	if analysis == nil || ctx.Err() != nil {
 		return groupDiffsResult{groups: toSingleFileGroups(diffs)}
 	}
+	analysis.hide = func(file, text string) string { return secretmask.HideFile(client, file, text) }
 	owners, certain := analysis.localGroups(tpl, totalChanged)
 	if sessOpts != nil && tokenLimit > 0 {
 		analysis.promptFits = sessOpts.promptFits

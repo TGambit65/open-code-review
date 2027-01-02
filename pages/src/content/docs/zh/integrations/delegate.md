@@ -128,7 +128,7 @@ Git 以退出码 0 结束后，分块读取并审查整个文件，再删除临�
 2. 参照匹配的规则组（第 2 步）作为审查清单
 3. 进行深入审查，按需探索上下文
 
-将每个 preview 中的 `(path, status)` 标为 `reviewed` 或 `skipped`，为跳过的条目说明原因。报告中包含 `total_files`、`reviewed_files`、`skipped_files` 和 `coverage_rate`。
+将每个 preview 中的 `(path, status)` 标为 `reviewed` 或 `skipped`，为跳过的条目说明原因。报告中包含 `total_files`、`reviewed_files`、`skipped_files` 和 `coverage_rate`。同时列出被排除的文件及 preview 给出的原因。只有 `user_exclude`、`deleted`、`empty` 和 `unchanged` 的文件无需审查；如果有文件因其他原因被跳过或排除，不要把这次变更说成已完整审查。
 
 ### 第 5 步：报告
 

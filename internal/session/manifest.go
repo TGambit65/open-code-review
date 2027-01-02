@@ -76,6 +76,21 @@ func (c FailureClass) valid() bool {
 	}
 }
 
+// Unfinished says why the review of a completed or reused item fell short of
+// its full course. The item's results stand, but it may hide further problems.
+type Unfinished string
+
+const (
+	// UnfinishedCutShort marks a review that stopped before its planned end.
+	UnfinishedCutShort Unfinished = "cut_short"
+	// UnfinishedLimit marks a review that used up its rounds or tokens and was
+	// told to wrap up.
+	UnfinishedLimit Unfinished = "limit_reached"
+	// UnfinishedRules marks a file that holds the rules the review follows. An
+	// edit to them can't be judged by a review that obeys it.
+	UnfinishedRules Unfinished = "review_rules"
+)
+
 // RunFailureClass classifies why the whole run stopped. It is a distinct
 // enumeration from the per-item FailureClass: a run never fails with "provider"
 // or "panic" (those are always attributed to a single item), and it adds
@@ -187,6 +202,7 @@ type CoverageItem struct {
 	Fingerprint    string       `json:"fingerprint,omitempty"`
 	Classification FailureClass `json:"classification,omitempty"`
 	Reason         string       `json:"reason,omitempty"`
+	Unfinished     Unfinished   `json:"unfinished,omitempty"`
 }
 
 // ItemID is the single, canonical derivation of a manifest item_id. It is
@@ -765,6 +781,25 @@ func (b *ManifestBuilder) MarkFailed(itemID string, class FailureClass, reason s
 	return b.transition(itemID, stateFailed, class, reason)
 }
 
+// MarkUnfinished records why the item's review fell short. It is kept only if
+// the item ends up completed or reused; a failed item has its own reason.
+func (b *ManifestBuilder) MarkUnfinished(itemID string, why Unfinished) error {
+	if b == nil {
+		return errNilBuilder
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.frozen {
+		return errFrozen
+	}
+	bi, ok := b.items[itemID]
+	if !ok {
+		return fmt.Errorf("manifest: unfinished mark on unknown item %s", itemID)
+	}
+	bi.item.Unfinished = why
+	return nil
+}
+
 // MarkWaived records that the user explicitly waived this selected item, which
 // must still be in the pre-terminal (selected) state. reason is required and
 // must be non-empty. In the resume flow an item that failed in the parent
@@ -984,15 +1019,18 @@ func (b *ManifestBuilder) buildCoverageLocked() Coverage {
 			Fingerprint: bi.item.Fingerprint,
 		}
 		cov.Selected = append(cov.Selected, sel)
+		sel.Unfinished = bi.item.Unfinished
 		switch bi.state {
 		case stateCompleted:
 			cov.Completed = append(cov.Completed, sel)
 		case stateReused:
 			cov.Reused = append(cov.Reused, sel)
 		case stateFailed:
-			cov.Failed = append(cov.Failed, bi.item)
+			sel.Classification, sel.Reason, sel.Unfinished = bi.item.Classification, bi.item.Reason, ""
+			cov.Failed = append(cov.Failed, sel)
 		case stateWaived:
-			cov.Waived = append(cov.Waived, bi.item)
+			sel.Reason, sel.Unfinished = bi.item.Reason, ""
+			cov.Waived = append(cov.Waived, sel)
 		}
 	}
 	sortItems(cov.Selected)

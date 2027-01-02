@@ -2284,7 +2284,7 @@ func TestSystemRulesIntegrity(t *testing.T) {
 // branches plus the success path that resolves entries and returns the rule.
 func TestLoadRuleFile(t *testing.T) {
 	t.Run("read error on missing path", func(t *testing.T) {
-		if _, err := loadRuleFile(filepath.Join(t.TempDir(), "nope.json")); err == nil {
+		if _, err := loadRuleFile(filepath.Join(t.TempDir(), "nope.json"), ""); err == nil {
 			t.Fatal("expected read error for missing rule file, got nil")
 		}
 	})
@@ -2294,7 +2294,7 @@ func TestLoadRuleFile(t *testing.T) {
 		if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
 			t.Fatalf("write invalid rule: %v", err)
 		}
-		if _, err := loadRuleFile(path); err == nil {
+		if _, err := loadRuleFile(path, ""); err == nil {
 			t.Fatal("expected unmarshal error for invalid JSON, got nil")
 		}
 	})
@@ -2304,7 +2304,7 @@ func TestLoadRuleFile(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"rules":[{"rule":"be careful"}]}`), 0o644); err != nil {
 			t.Fatalf("write valid rule: %v", err)
 		}
-		pr, err := loadRuleFile(path)
+		pr, err := loadRuleFile(path, "")
 		if err != nil {
 			t.Fatalf("loadRuleFile: %v", err)
 		}

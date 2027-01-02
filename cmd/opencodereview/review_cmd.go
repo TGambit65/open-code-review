@@ -327,6 +327,7 @@ func executeReviewContext(ctx context.Context, opts reviewOptions) (retErr error
 	} else {
 		comments, runErr = ag.Run(runCtx)
 	}
+	reportHiddenValues(rt.Client)
 	manifest := ag.RunManifest()
 
 	// The agent already froze an equal snapshot before session_end was written.

@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/alibaba/open-code-review/internal/diff"
+	"github.com/alibaba/open-code-review/internal/filerecord"
 	"github.com/alibaba/open-code-review/internal/gitcmd"
 	"github.com/alibaba/open-code-review/internal/model"
 )
@@ -46,6 +47,9 @@ type Provider struct {
 	paths            []string // empty = whole repo
 	runner           *gitcmd.Runner
 	maxFileSizeBytes int64
+
+	// Skipped accounts for the files Enumerate left out of its result.
+	Skipped []filerecord.File
 }
 
 // NewProvider creates a Provider that enumerates the repository at repoDir.
@@ -98,7 +102,7 @@ func NewProvider(repoDir string, paths []string, runner *gitcmd.Runner, maxFileS
 // Enumerate returns one ScanItem per reviewable file. Binaries are emitted
 // with empty Content + IsBinary=true so previews can show them as excluded.
 func (p *Provider) Enumerate(ctx context.Context) ([]model.ScanItem, error) {
-	files, ignored, err := p.listFiles(ctx)
+	files, skipped, err := p.listFiles(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -122,26 +126,35 @@ func (p *Provider) Enumerate(ctx context.Context) ([]model.ScanItem, error) {
 		if rel == "" {
 			continue
 		}
-		if diff.ProviderDirPrefix(rel) != "" || ignored[rel] {
+		if diff.ProviderDirPrefix(rel) != "" {
+			p.Skipped = append(p.Skipped, filerecord.Excluded(rel, model.ExcludeProviderDirectory))
+			continue
+		}
+		if file, ok := skipped[rel]; ok {
+			p.Skipped = append(p.Skipped, file)
 			continue
 		}
 		full := filepath.Join(p.repoDir, rel)
 		info, err := os.Lstat(full)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: cannot stat %s: %v\n", rel, err)
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonUnreadable))
 			continue
 		}
 		if !info.Mode().IsRegular() {
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonNotRegular))
 			continue
 		}
 		if info.Size() > p.maxFileSizeBytes {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: skipping %s (%d bytes exceeds %d-byte scan limit; raise MaxTokens if the real concern is token budget, not memory)\n",
 				rel, info.Size(), p.maxFileSizeBytes)
+			p.Skipped = append(p.Skipped, filerecord.Excluded(rel, model.ExcludeTooLarge))
 			continue
 		}
 		binary, err := isBinaryFile(full, sniffBuffer[:])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: cannot sniff %s: %v\n", rel, err)
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonUnreadable))
 			continue
 		}
 		if binary {
@@ -156,6 +169,7 @@ func (p *Provider) Enumerate(ctx context.Context) ([]model.ScanItem, error) {
 		content, err := os.ReadFile(full)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ocr] WARNING: cannot read %s: %v\n", rel, err)
+			p.Skipped = append(p.Skipped, filerecord.For(rel, filerecord.ReasonUnreadable))
 			continue
 		}
 		out = append(out, model.ScanItem{
@@ -173,12 +187,14 @@ func (p *Provider) Enumerate(ctx context.Context) ([]model.ScanItem, error) {
 // negation rules). In a non-git directory it falls back to filepath.WalkDir
 // with the simpler in-process gitignore handling (root .gitignore + the
 // internal ExcludedDirs blocklist).
-func (p *Provider) listFiles(ctx context.Context) ([]string, map[string]bool, error) {
+//
+// The map holds the listed files that are not to be read, and why. A folder
+// that a walk did not enter stands for everything in it, with a "/" at its end.
+func (p *Provider) listFiles(ctx context.Context) ([]string, map[string]filerecord.File, error) {
 	if p.isGitRepo(ctx) {
 		return p.listFilesViaGit(ctx)
 	}
-	files, err := p.listFilesViaWalk(ctx)
-	return files, nil, err
+	return p.listFilesViaWalk(ctx)
 }
 
 // isGitRepo reports whether p.repoDir is inside a git working tree.
@@ -187,7 +203,7 @@ func (p *Provider) isGitRepo(ctx context.Context) bool {
 	return cmd.Run() == nil
 }
 
-func (p *Provider) listFilesViaGit(ctx context.Context) ([]string, map[string]bool, error) {
+func (p *Provider) listFilesViaGit(ctx context.Context) ([]string, map[string]filerecord.File, error) {
 	tracked, err := p.gitLs(ctx, "-z")
 	if err != nil {
 		return nil, nil, fmt.Errorf("git ls-files (tracked): %w", err)
@@ -201,9 +217,9 @@ func (p *Provider) listFilesViaGit(ctx context.Context) ([]string, map[string]bo
 	if err != nil {
 		return nil, nil, fmt.Errorf("git ls-files (ignored tracked): %w", err)
 	}
-	ignored := make(map[string]bool, len(ignoredPaths))
+	ignored := make(map[string]filerecord.File, len(ignoredPaths))
 	for _, name := range ignoredPaths {
-		ignored[name] = true
+		ignored[name] = filerecord.Excluded(name, model.ExcludeGitignore)
 	}
 	seen := make(map[string]bool, len(tracked)+len(untracked))
 	all := make([]string, 0, len(tracked)+len(untracked))
@@ -217,16 +233,21 @@ func (p *Provider) listFilesViaGit(ctx context.Context) ([]string, map[string]bo
 	return all, ignored, nil
 }
 
-// listFilesViaWalk recursively walks p.repoDir collecting regular files.
+// listFilesViaWalk recursively walks p.repoDir collecting files.
 // Honors:
 //   - the internal ExcludedDirs blocklist (.git, node_modules, vendor, ...)
 //   - the root .gitignore (simplified semantics; nested .gitignore is NOT
 //     supported in this mode)
 //
 // Skips entire subtrees via filepath.SkipDir for performance.
-func (p *Provider) listFilesViaWalk(ctx context.Context) ([]string, error) {
+func (p *Provider) listFilesViaWalk(ctx context.Context) ([]string, map[string]filerecord.File, error) {
 	gitignorePatterns := diff.LoadGitignorePatterns(p.repoDir)
 	var files []string
+	skipped := map[string]filerecord.File{}
+	skip := func(file filerecord.File) {
+		files = append(files, file.Path)
+		skipped[file.Path] = file
+	}
 
 	err := filepath.WalkDir(p.repoDir, func(path string, d os.DirEntry, err error) error {
 		if cerr := ctx.Err(); cerr != nil {
@@ -234,40 +255,46 @@ func (p *Provider) listFilesViaWalk(ctx context.Context) ([]string, error) {
 			// returned error so the caller sees ctx.Err().
 			return cerr
 		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "[ocr] WARNING: walk error at %s: %v\n", path, err)
-			return nil // continue walking; skip this entry
-		}
 		if path == p.repoDir {
-			return nil
+			return err
 		}
 		rel, relErr := filepath.Rel(p.repoDir, path)
 		if relErr != nil {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[ocr] WARNING: walk error at %s: %v\n", path, err)
+			if d != nil && d.IsDir() {
+				rel += "/"
+			}
+			skip(filerecord.For(rel, filerecord.ReasonUnreadable))
+			return nil // continue walking; skip this entry
+		}
 
 		if d.IsDir() {
 			// Skip the whole subtree if the dir itself is excluded.
-			if diff.IsDirectoryExcluded(rel, gitignorePatterns) {
-				return filepath.SkipDir
+			if !diff.IsDirectoryExcluded(rel, gitignorePatterns) {
+				return nil
 			}
-			return nil
-		}
-		// Regular files only; skip symlinks / sockets / etc.
-		if !d.Type().IsRegular() {
-			return nil
+			// Version control keeps its own data there, which is no part of
+			// the source.
+			if rel != ".git" && rel != ".svn" {
+				skip(filerecord.Excluded(rel+"/", model.ExcludeGitignore))
+			}
+			return filepath.SkipDir
 		}
 		if diff.IsPathExcluded(p.repoDir, rel, gitignorePatterns) {
+			skip(filerecord.Excluded(rel, model.ExcludeGitignore))
 			return nil
 		}
 		files = append(files, rel)
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("walk %s: %w", p.repoDir, err)
+		return nil, nil, fmt.Errorf("walk %s: %w", p.repoDir, err)
 	}
-	return files, nil
+	return files, skipped, nil
 }
 
 func (p *Provider) gitLs(ctx context.Context, args ...string) ([]string, error) {
@@ -430,9 +457,10 @@ func onDiskName(dir, name string) (string, error) {
 }
 
 // pathMatches reports whether f is want itself or lies under it as a
-// directory, so `src` also matches `src/loader.go` but never `srcx.go`.
+// directory, so `src` also matches `src/loader.go` but never `srcx.go`. A
+// folder that was not entered, such as `vendor/`, matches what is in it too.
 func pathMatches(f, want string) bool {
-	return f == want || strings.HasPrefix(f, want+"/")
+	return f == want || strings.HasPrefix(f, want+"/") || strings.HasSuffix(f, "/") && strings.HasPrefix(want, f)
 }
 
 // countLines returns the number of lines in content. A file without a

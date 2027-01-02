@@ -128,7 +128,7 @@ Git 0 koduyla çıktıktan sonra dosyanın tamamını parçalar hâlinde okuyup 
 2. Eşleşen kural grubunu (2. adım) inceleme kontrol listesi olarak kullanın.
 3. Gerektiğinde bağlamı araştırarak ayrıntılı inceleme yapın.
 
-Önizlemedeki her `(path, status)` çiftini `reviewed` veya `skipped` olarak kaydedin. Atlanan her girdi için neden belirtin; `total_files`, `reviewed_files`, `skipped_files` ve `coverage_rate` değerlerini raporlayın.
+Önizlemedeki her `(path, status)` çiftini `reviewed` veya `skipped` olarak kaydedin. Atlanan her girdi için neden belirtin; `total_files`, `reviewed_files`, `skipped_files` ve `coverage_rate` değerlerini raporlayın. Hariç tutulan dosyaları da önizlemenin verdiği nedenle birlikte listeleyin. Yalnızca `user_exclude`, `deleted`, `empty` ve `unchanged` dosyalarının incelenmesi gerekmez; başka bir nedenle atlanan veya hariç tutulan dosya varsa değişikliği tümüyle incelenmiş gibi sunmayın.
 
 ### Adım 5: Raporlayın {#step-5-report}
 

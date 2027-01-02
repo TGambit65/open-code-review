@@ -14,6 +14,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 )
 
 func TestOverlappingSuggestions(t *testing.T) {
@@ -106,6 +107,20 @@ func TestMultilineEvidenceSides(t *testing.T) {
 	got := changedNames(text)
 	if !reflect.DeepEqual(got, map[string]changeSide{"ClientCall": addedSide, "OldCall": removedSide, "OldName": removedSide, "NewName": addedSide}) {
 		t.Fatalf("exposed non-code or lost evidence: %v", got)
+	}
+}
+
+// JSON rewrites a file's lines, after which a hidden value can't be recognized.
+func TestRelatedContextHidesSecrets(t *testing.T) {
+	files := []model.Diff{
+		{NewPath: "main.c", Diff: "@@ -0,0 +1 @@\n+#include \"a.h\""},
+		{NewPath: "a.h", Diff: "+const char *password = \"Tr0ub4dor&3xyz\";\n+int example();"},
+	}
+	plan := analyzeGrouping(t.Context(), files, 10000, nil)
+	client := secretmask.Wrap(nil)
+	plan.hide = func(file, text string) string { return secretmask.HideFile(client, file, text) }
+	if text := plan.relatedContext([]int{0}); !strings.Contains(text, "[MASKED_SECRET_1:password]") || strings.Contains(text, "3xyz") || !strings.Contains(text, "example()") {
+		t.Fatalf("unexpected context: %s", text)
 	}
 }
 

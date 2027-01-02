@@ -12,6 +12,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
 )
@@ -30,10 +31,18 @@ func BuildReLocationMessages(cm *model.LlmComment, d *model.Diff, task *template
 		return nil
 	}
 
+	code := template.InertDiff(d.Diff)
+	// A fence in the quoted code would end the block it stands in, so the
+	// prompt's own fences are made longer than any of those.
+	fence := "```"
+	for strings.Contains(code, fence) || strings.Contains(cm.ExistingCode, fence) {
+		fence += "`"
+	}
 	replacer := strings.NewReplacer(
-		"{diff}", d.Diff,
-		"{existing_code}", cm.ExistingCode,
-		"{suggestion_content}", cm.Content,
+		"```", fence,
+		"{diff}", code,
+		"{existing_code}", template.Inert(cm.ExistingCode),
+		"{suggestion_content}", template.Inert(cm.Content),
 	)
 	messages := make([]llm.Message, 0, len(task.Messages))
 	for _, m := range task.Messages {
@@ -87,7 +96,7 @@ func ReLocateComment(
 	}
 
 	original := cm.ExistingCode
-	cm.ExistingCode = code
+	cm.ExistingCode = template.Active(secretmask.RestoreCode(client, code, d.Diff, d.NewFileContent), d.Diff, d.NewFileContent)
 	if ResolveComment(cm, d) {
 		return true, resp
 	}

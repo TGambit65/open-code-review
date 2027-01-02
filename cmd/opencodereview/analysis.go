@@ -18,6 +18,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/diff"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/pathutil"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/telemetry"
 	"github.com/alibaba/open-code-review/internal/workflow"
@@ -144,7 +145,7 @@ func (execution *analysisExecution) prepare(ctx context.Context, request analysi
 	}
 	tpl.MaxTokens = request.maxTokens
 	execution.collector = llm.NewRetryCollector()
-	client := llm.NewLLMClient(request.endpoint, execution.collector, request.rawHolder)
+	client := secretmask.Wrap(llm.NewLLMClient(request.endpoint, execution.collector, request.rawHolder))
 	execution.runner, err = behaviortask.NewRunner(ctx, behaviortask.Deps{LLMClient: client, Model: request.model, Language: request.language,
 		Template: tpl, Artifacts: execution.artifacts, ReportID: request.reviewID, MaxTokensBudget: request.budget,
 		NewRequestMeta: func(key string, taskType session.TaskType, requestNo int) llm.RequestMeta {

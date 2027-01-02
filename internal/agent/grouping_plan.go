@@ -26,6 +26,8 @@ type groupingAnalysis struct {
 	postings   map[string][]nameOccurrence
 	limit      int
 	promptFits func([]model.Diff) bool
+	// hide keeps credentials out of a file's text, or is nil.
+	hide func(file, text string) string
 }
 
 func analyzeGrouping(ctx context.Context, files []model.Diff, limit int, counts llm.TokenCounts) *groupingAnalysis {

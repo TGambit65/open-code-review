@@ -15,8 +15,14 @@ type ExcludeReason string
 const MaxUntrackedFileBytes = 8 << 20
 
 const (
-	ExcludeNone        ExcludeReason = ""
-	ExcludeUserRule    ExcludeReason = "user_exclude"
+	ExcludeNone     ExcludeReason = ""
+	ExcludeUserRule ExcludeReason = "user_exclude"
+	// ExcludeChangedRule is ExcludeUserRule by a rule file that the change
+	// under review edits. Nobody has approved that rule yet.
+	ExcludeChangedRule ExcludeReason = "changed_rule"
+	// ExcludeReviewRules is a file the review takes its rules from, changed in
+	// the change under review, of a kind that is not reviewed.
+	ExcludeReviewRules ExcludeReason = "review_rules"
 	ExcludeExtension   ExcludeReason = "unsupported_ext"
 	ExcludeDefaultPath ExcludeReason = "default_path"
 	// ExcludeSecret is a built-in credential path (for example .env or
@@ -66,7 +72,7 @@ func (omitted SnapshotOmissions) ReadError(name string) error {
 // ExcludeNone is not: it marks a file that was selected.
 func (r ExcludeReason) IsExclusion() bool {
 	switch r {
-	case ExcludeUserRule, ExcludeExtension, ExcludeDefaultPath, ExcludeSecret,
+	case ExcludeUserRule, ExcludeChangedRule, ExcludeReviewRules, ExcludeExtension, ExcludeDefaultPath, ExcludeSecret,
 		ExcludeProviderDirectory, ExcludeGitignore, ExcludeDeleted, ExcludeBinary, ExcludeTooLarge, ExcludeSnapshotSize,
 		ExcludeEmpty, ExcludeUnchanged:
 		return true

@@ -32,6 +32,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/reviewplan"
 	"github.com/alibaba/open-code-review/internal/reviewtask"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
@@ -196,6 +197,9 @@ type Agent struct {
 	resumeInfo      *ResumeInfo
 	budgetExceeded  atomic.Bool // set when a token/tool-call budget gate stopped dispatch
 
+	providerExcluded []fileDecision   // files left out before selection, for the record
+	hiddenLines      map[string][]int // by path; see noteHiddenLines
+
 	fileGroups []FileGroup // semantic grouping result, stored for JSON output
 	changes    changeList
 
@@ -339,7 +343,7 @@ func (a *Agent) Run(ctx context.Context) ([]model.LlmComment, error) {
 	diffSpan.End()
 
 	// Filtered files may still provide context for related changes.
-	a.injectDiffMap()
+	a.injectDiffMap(decisions)
 	a.args.Tools.Freeze()
 
 	totalChanged := len(a.diffs)
@@ -349,7 +353,7 @@ func (a *Agent) Run(ctx context.Context) ([]model.LlmComment, error) {
 	a.logExclusions(decisions)
 	// Register before the early return so skipped runs also explain exclusions.
 	// A missing exclusion record must not fail the selected review.
-	if err := a.registerExclusions(decisions); err != nil {
+	if err := a.registerExclusions(slices.Concat(decisions, a.providerExcluded)); err != nil {
 		a.recordWarning("manifest_error", "", err.Error())
 	}
 	a.diffs = kept
@@ -621,16 +625,19 @@ func (a *Agent) loadDiffs(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		a.diffs = snapshot.Diffs()
+		set := snapshot.PreviewDiffs()
+		a.diffs = set.Included
+		a.keepProviderExclusions(set)
 		a.inputResolution = snapshot.Base
 	} else if a.manifestMode() == session.InputModeWorkspace {
 		return errors.New("workspace review requires a captured snapshot")
 	} else {
-		parsed, err := provider.GetDiff(ctx)
+		set, err := provider.GetDiffSet(ctx)
 		if err != nil {
 			return fmt.Errorf("get diffs: %w", err)
 		}
-		a.diffs = parsed
+		a.diffs = set.Included
+		a.keepProviderExclusions(set)
 		a.inputResolution = provider.ResolveInput(ctx)
 	}
 
@@ -652,18 +659,22 @@ func (a *Agent) loadDiffs(ctx context.Context) error {
 // injectDiffMap builds a read-only DiffMap from parsed diffs and sets it
 // on the FileReadDiffProvider. Must be called after loadDiffs and before
 // any concurrent access to the registry.
-func (a *Agent) injectDiffMap() {
+//
+// A change to a credential or key file stays out unless the user's own rules
+// put the file under review.
+func (a *Agent) injectDiffMap(decisions []fileDecision) {
 	var omitted model.SnapshotOmissions
 	if snapshot := a.args.WorkspaceSnapshot; snapshot != nil {
 		omitted = snapshot.Omitted
 	}
-	m := make(map[string]string, len(a.diffs))
-	for i := range a.diffs {
-		d := &a.diffs[i]
-		if omitted[d.NewPath] || allowedext.IsSecretPath(d.OldPath) || allowedext.IsSecretPath(d.NewPath) {
+	m := make(map[string]string, len(decisions))
+	for _, decision := range decisions {
+		d := decision.Diff
+		protected := allowedext.IsProtectedPath(d.OldPath) || allowedext.IsProtectedPath(d.NewPath)
+		if omitted[d.NewPath] || protected && !decision.selected() {
 			continue
 		}
-		m[effectivePath(*d)] = d.Diff
+		m[effectivePath(d)] = d.Diff
 	}
 	dm := tool.NewDiffMap(m)
 	if p, ok := a.args.Tools.Get(tool.FileReadDiff.Name()); ok {
@@ -706,6 +717,8 @@ func (a *Agent) dispatchSubtasks(ctx context.Context) ([]model.LlmComment, error
 	defer func() {
 		telemetry.RecordReviewDuration(ctx, time.Since(startTime))
 	}()
+
+	a.noteHiddenLines(a.diffs)
 
 	// Pre-dispatch pass: freeze the coverage denominator before any reuse or
 	// concurrent dispatch. Register every dispatchable item (reused and
@@ -852,6 +865,7 @@ dispatchLoop:
 						fingerprint := reviewItemFingerprint(a.reviewMode(), d)
 						if comments := a.args.CommentCollector.CommentsForPath(d.NewPath); len(comments) > 0 {
 							a.markCompleted(d)
+							a.markUnfinished([]model.Diff{d}, session.UnfinishedCutShort)
 							a.session.RecordReviewItemDone(d.NewPath, d.OldPath, d.NewPath, fingerprint, comments)
 							continue
 						}
@@ -965,6 +979,9 @@ func (a *Agent) applyResume(diffs []model.Diff) []model.Diff {
 		}
 		a.session.RecordReviewItemReused(effectivePath(d), d.OldPath, d.NewPath, reviewItemFingerprint(mode, d), resume.SessionID, item.Comments)
 		a.markReused(d)
+		if item.Unfinished != "" {
+			a.markUnfinished([]model.Diff{d}, item.Unfinished)
+		}
 		reused++
 	}
 
@@ -1351,7 +1368,15 @@ func (a *Agent) registerCoverage(diffs []model.Diff) error {
 			return err
 		}
 	}
-	return b.SealSelected()
+	if err := b.SealSelected(); err != nil {
+		return err
+	}
+	for _, d := range diffs {
+		if dispatchable(d) && a.isRuleFile(d) {
+			a.markUnfinished([]model.Diff{d}, session.UnfinishedRules)
+		}
+	}
+	return nil
 }
 
 // registerExclusions records selection exclusions, including deletions.
@@ -1443,11 +1468,11 @@ func (a *Agent) buildMainTaskMessages(rule, changeFiles, diffs, planResult, conf
 	replacer := strings.NewReplacer(
 		"{{current_system_date_time}}", a.currentDate,
 		"{{system_rule}}", rule,
-		"{{change_files}}", changeFiles,
-		"{{related_changes}}", related,
+		"{{change_files}}", template.Inert(changeFiles),
+		"{{related_changes}}", template.Inert(related),
 		"{{diffs}}", diffs,
-		"{{requirement_background}}", a.args.Background,
-		"{{plan_guidance}}", planResult,
+		"{{requirement_background}}", template.Inert(a.args.Background),
+		"{{plan_guidance}}", template.Inert(planResult),
 		"{{confirmed_comments}}", confirmed,
 	)
 	messages := make([]llm.Message, 0, len(rawMsgs))
@@ -1618,6 +1643,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 				a.recordWarning(reviewtask.WarningTokenBudgetReached, g.Diffs[0].NewPath,
 					fmt.Sprintf("skipped round %d of group %q: used %d tokens exceeds budget %d", round, groupKey, a.runner.TotalTokensUsed(), a.args.MaxTokensBudget))
 			}
+			a.markUnfinished(g.Diffs, session.UnfinishedCutShort)
 			break
 		}
 
@@ -1627,7 +1653,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			roundPlan = ""
 		}
 
-		confirmedText := buildConfirmedCommentsBlock(confirmed)
+		confirmedText := buildConfirmedCommentsBlock(secretmask.HideQuotes(a.args.LLMClient, confirmed))
 		messages := a.buildMainTaskMessages(rule, changeFilesExcludingGroup, concatenatedDiffs, roundPlan, confirmedText, g.related)
 
 		// The generated plan can be larger than the remaining context. Preserve
@@ -1646,6 +1672,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			if round == 1 {
 				return false, stop, nil
 			}
+			a.markUnfinished(g.Diffs, session.UnfinishedCutShort)
 			break
 		}
 
@@ -1669,6 +1696,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			}
 			a.recordWarning("review_round_failed", groupKey, fmt.Sprintf("round %d: %v", round, err))
 			fmt.Fprintf(stdout.Writer(), "[ocr] Round %d failed for group %q: %v (keeping earlier findings)\n", round, groupKey, err)
+			a.markUnfinished(g.Diffs, session.UnfinishedCutShort)
 			break
 		}
 
@@ -1709,6 +1737,9 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			break
 		}
 		completed = true
+		if mainStop == llmloop.StopMaxRounds || mainStop == llmloop.StopTokenBudget {
+			a.markUnfinished(g.Diffs, session.UnfinishedLimit)
+		}
 
 		if len(newlyConfirmed) == 0 {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Round %d/%d added no new findings for group %q; stopping early\n", round, maxRounds, groupKey)
@@ -1717,6 +1748,9 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 
 		if len(confirmed) >= confirmedCap {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Group %q reached %d confirmed findings; skipping further rounds\n", groupKey, len(confirmed))
+			if round < maxRounds {
+				a.markUnfinished(g.Diffs, session.UnfinishedLimit)
+			}
 			break
 		}
 	}
@@ -1781,14 +1815,17 @@ var filterTools = []llm.ToolDef{
 	},
 }
 
+// pathAttribute stops a crafted file name from leaving its attribute.
+var pathAttribute = strings.NewReplacer("\"", "&quot;", "\n", " ", "\r", " ")
+
 // buildConcatenatedDiffs formats all diffs in the group as per-file XML elements.
 func buildConcatenatedDiffs(diffs []model.Diff) string {
 	var sb strings.Builder
 	for i, d := range diffs {
 		sb.WriteString("<file path=\"")
-		sb.WriteString(d.NewPath)
+		sb.WriteString(pathAttribute.Replace(d.NewPath))
 		sb.WriteString("\">\n")
-		sb.WriteString(d.Diff)
+		sb.WriteString(template.InertDiff(d.Diff))
 		sb.WriteString("\n</file>")
 		if i < len(diffs)-1 {
 			sb.WriteString("\n\n")
@@ -1857,7 +1894,7 @@ func (a *Agent) resolveGroupSystemRule(diffs []model.Diff) string {
 			sb.WriteString("\n")
 		}
 		sb.WriteString("<rules for=\"")
-		sb.WriteString(strings.Join(b.paths, ", "))
+		sb.WriteString(pathAttribute.Replace(strings.Join(b.paths, ", ")))
 		sb.WriteString("\">\n")
 		sb.WriteString(b.rule)
 		sb.WriteString("\n</rules>")
@@ -1870,10 +1907,10 @@ func (a *Agent) buildGroupPlanMessages(concatenatedDiffs, changeFiles, rule, rel
 	replacer := strings.NewReplacer(
 		"{{current_system_date_time}}", a.currentDate,
 		"{{system_rule}}", rule,
-		"{{change_files}}", changeFiles,
-		"{{related_changes}}", related,
+		"{{change_files}}", template.Inert(changeFiles),
+		"{{related_changes}}", template.Inert(related),
 		"{{diffs}}", concatenatedDiffs,
-		"{{requirement_background}}", a.args.Background,
+		"{{requirement_background}}", template.Inert(a.args.Background),
 		"{{plan_tools}}", formatToolDefs(a.args.PlanToolDefs),
 	)
 	messages := make([]llm.Message, 0, len(pt.Messages))
@@ -1981,9 +2018,9 @@ func (a *Agent) executeGroupReviewFilter(ctx context.Context, g FileGroup, from 
 		candidateComments[i] = c.cm
 	}
 	replacer := strings.NewReplacer(
-		"{{path}}", groupKey,
+		"{{path}}", template.Inert(groupKey),
 		"{{diff}}", buildConcatenatedDiffs(g.Diffs),
-		"{{comments}}", buildGroupFilterCommentsJSON(candidateComments),
+		"{{comments}}", buildGroupFilterCommentsJSON(secretmask.HideQuotes(a.args.LLMClient, candidateComments)),
 	)
 	messages := make([]llm.Message, 0, len(ft.Messages))
 	for _, m := range ft.Messages {
@@ -2150,7 +2187,7 @@ func (a *Agent) logExclusions(decisions []fileDecision) {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — binary file\n", effectivePath(dec.Diff))
 		case ExcludeSecret:
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — matches a built-in secret path\n", effectivePath(dec.Diff))
-		case ExcludeUserRule, ExcludeExtension, ExcludeDefaultPath:
+		case ExcludeUserRule, model.ExcludeChangedRule, model.ExcludeReviewRules, ExcludeExtension, ExcludeDefaultPath:
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — filtered by path/extension rules\n", effectivePath(dec.Diff))
 		case ExcludeUnchanged:
 			// Not a path/extension filter, so it stays out of that rollup.

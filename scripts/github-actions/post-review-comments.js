@@ -369,7 +369,7 @@ async function runPostReviewComments({
       || (warningBlock
         ? "No comments generated. See warnings below."
         : "No comments generated. Looks good to me.");
-    const icon = warningBlock ? "⚠️" : "✅";
+    const icon = warningBlock || result.files?.complete === false ? "⚠️" : "✅";
     // A clean run is still a complete run: this path advances the checkpoint.
     // Warnings are not an input to that decision.
     const summary = heading ? findingCount(0, heading, scopeNote) : `${icon} **OpenCodeReview**: ${message}${scopeNote}`;

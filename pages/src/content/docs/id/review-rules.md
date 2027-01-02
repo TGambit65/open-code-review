@@ -44,6 +44,9 @@ Gunakan `exclude` untuk melewati berkas. `include` bukan daftar izin: dapat mena
 | **`binary`** | Tidak perlu tindakan. Berkas biner tidak berisi teks yang bisa ditinjau. |
 | **`secret_exclude`** | Tidak perlu tindakan. Path kredensial seperti `.env`, `id_rsa`, dan `.netrc` selalu dikecualikan, sekalipun disertakan secara eksplisit. |
 | **`user_exclude`** | Hapus pola dari daftar `exclude` Anda. |
+| **`changed_rule`** | Perubahan ini juga mengubah berkas aturan yang mengecualikan berkas ini. Tinjau sendiri berkasnya, atau berikan polanya lewat `--exclude` jika memang ingin dikecualikan. |
+| **`review_rules`** | Tinjauan mengambil aturannya dari berkas ini, dan perubahan ini mengubahnya. Periksa sendiri suntingannya, karena tinjauan sudah mengikuti aturan yang baru. |
+| **`hidden_value`** | Nilai yang mirip kata sandi disembunyikan dari AI, tetapi bisa juga berupa kode. Periksa sendiri baris yang disebutkan, karena tinjauan tidak melihat teks itu. |
 | **`unsupported_ext`** | Tambahkan ekstensi ke daftar `include` agar berkas lolos pemeriksaan daftar izin. |
 | **`default_path`** | Berkas cocok dengan pola pengecualian bawaan, seperti pengujian atau kode hasil generator. Tambahkan jalurnya ke `include`. |
 | **`provider_directory`** | Direktori seperti `vendor/` dan `node_modules/` di akar repositori dilewati saat mengambil diff, sebelum `include` diperiksa. |
@@ -120,6 +123,16 @@ OCR tidak meninjau path rahasia bawaan berikut (lihat [`internal/config/allowlis
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 `.env` dan semua varian `.env.*` juga dianggap sebagai path rahasia, kecuali templat `.env.example`, `.env.sample`, dan `.env.template`.
 
@@ -248,6 +261,8 @@ Daftar pengecualian bawaan (lihat [`internal/config/allowlist/default_exclude_pa
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+Pola ini dicocokkan tanpa membedakan huruf besar dan kecil, dengan satu penyempurnaan: jika nama berkas dalam pola terdiri dari `*` diikuti kata yang diawali huruf besar (`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`), kata itu harus memulai kata baru dalam nama berkas. `FooTest.java`, `FooTEST.java`, `foo_test.java` dikecualikan; `Contest.java`, `Latest.swift`, `Aspec.hs` tetap ditinjau.
 
 `**/build/**` dan `**/bin/**` sengaja tidak dimasukkan karena proyek dapat menyimpan kode yang ditulis langsung di kedua direktori itu.
 

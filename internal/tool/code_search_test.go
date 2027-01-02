@@ -1216,3 +1216,39 @@ func TestCodeSearchProvider_Execute_StringTypedBooleans(t *testing.T) {
 		t.Errorf(`use_perl_regexp "true" must treat the pattern as a regexp, got: %s`, got)
 	}
 }
+
+func TestCodeSearchSkipsSecretPaths(t *testing.T) {
+	dir := setupTestRepo(t)
+	writeTestFile(t, dir, ".env", "SERVICE_KEY=needle\n")
+	writeTestFile(t, dir, "pkg/.env.production", "SERVICE_KEY=needle\n")
+	writeTestFile(t, dir, "config.go", "package main // needle\n")
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "add settings"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	head := getHeadCommit(t, dir)
+
+	for _, reader := range []*FileReader{
+		{RepoDir: dir, Mode: ModeWorkspace},
+		{RepoDir: dir, Mode: ModeCommit, Ref: head},
+	} {
+		p := NewCodeSearch(reader)
+		got, err := p.Execute(context.Background(), map[string]any{"search_text": "needle"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, "config.go") || strings.Contains(got, ".env") || strings.Contains(got, "SERVICE_KEY") {
+			t.Errorf("ref %q: got %q, want only config.go", reader.Ref, got)
+		}
+		got, err = p.Execute(context.Background(), map[string]any{"search_text": "SERVICE_KEY"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := CodeSearchNoMatches(false); got != want {
+			t.Errorf("ref %q: got %q when only secret files match, want %q", reader.Ref, got, want)
+		}
+	}
+}

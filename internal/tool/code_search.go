@@ -295,6 +295,10 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 		matchCount++
 	}
 
+	if matchCount == 0 && err == nil {
+		return CodeSearchNoMatches(usePerlRegexp), nil
+	}
+
 	var sb strings.Builder
 	if truncated {
 		sb.WriteString(fmt.Sprintf("Note: Showing the first %d matches across %d matching files. Some files are partially shown or omitted entirely. Narrow file_patterns to see the rest.\n", gitGrepMaxCount, len(matchedFiles)))

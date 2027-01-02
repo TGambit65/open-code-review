@@ -868,9 +868,9 @@ func (a *Agent) maybeRunPlan(ctx context.Context, it model.ScanItem, rule string
 
 	replacer := strings.NewReplacer(
 		"{{current_system_date_time}}", a.currentDate,
-		"{{current_file_path}}", it.Path,
+		"{{current_file_path}}", template.Inert(it.Path),
 		"{{system_rule}}", rule,
-		"{{file_content}}", it.Content,
+		"{{file_content}}", template.Inert(it.Content),
 	)
 	messages := make([]llm.Message, 0, len(pt.Messages))
 	for _, m := range pt.Messages {
@@ -923,7 +923,7 @@ func (a *Agent) maybeRunProjectSummary(ctx context.Context, comments []model.Llm
 	replacer := strings.NewReplacer(
 		"{{comment_count}}", fmt.Sprintf("%d", len(comments)),
 		"{{file_count}}", fmt.Sprintf("%d", len(fileSet)),
-		"{{all_comments}}", buildSummaryCommentsList(comments),
+		"{{all_comments}}", template.Inert(buildSummaryCommentsList(comments)),
 	)
 	messages := make([]llm.Message, 0, len(pt.Messages))
 	for _, m := range pt.Messages {
@@ -1009,7 +1009,7 @@ func (a *Agent) maybeRunDedup(ctx context.Context, batchIdx, batchStart int) map
 	payload := buildDedupCommentsJSON(batchComments)
 	messages := make([]llm.Message, 0, len(dt.Messages))
 	for _, m := range dt.Messages {
-		content := strings.ReplaceAll(m.Content, "{{batch_comments}}", payload)
+		content := strings.ReplaceAll(m.Content, "{{batch_comments}}", template.Inert(payload))
 		messages = append(messages, llm.NewTextMessage(m.Role, content))
 	}
 
@@ -1210,13 +1210,13 @@ func formatPlanGuidance(raw string) string {
 func (a *Agent) renderMessages(it model.ScanItem, rule, planGuidance string) []llm.Message {
 	rawMsgs := a.args.Template.MainTask.Messages
 	replacer := strings.NewReplacer(
-		"{{plan_guidance}}", planGuidance,
+		"{{plan_guidance}}", template.Inert(planGuidance),
 		"{{current_system_date_time}}", a.currentDate,
-		"{{current_file_path}}", it.Path,
+		"{{current_file_path}}", template.Inert(it.Path),
 		"{{system_rule}}", rule,
 		"{{change_files}}", changeFilesScanLiteral,
-		"{{file_content}}", it.Content,
-		"{{requirement_background}}", a.args.Background,
+		"{{file_content}}", template.Inert(it.Content),
+		"{{requirement_background}}", template.Inert(a.args.Background),
 	)
 	messages := make([]llm.Message, 0, len(rawMsgs))
 	for _, m := range rawMsgs {

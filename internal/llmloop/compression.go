@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
@@ -216,6 +217,10 @@ func compressionSummary(text string) string {
 	return unwrapSummaryFence(visible.String())
 }
 
+// messageTag matches the tags that frame one message. A tool result can hold
+// text written to look like the next message.
+var messageTag = regexp.MustCompile(`(?i)<(\s*/?\s*(?:message|content|reasoning)\b)`)
+
 // buildMessageXML serializes msgs into the <message><content> form expected
 // by the MEMORY_COMPRESSION_TASK prompt template.
 func buildMessageXML(msgs []llm.Message) string {
@@ -223,11 +228,11 @@ func buildMessageXML(msgs []llm.Message) string {
 	for i, m := range msgs {
 		sb.WriteString(fmt.Sprintf("<message id=\"%d\" role=\"%s\">\n", i, m.Role))
 		sb.WriteString("    <content>\n")
-		sb.WriteString(fmt.Sprintf("      %s\n", m.ExtractText()))
+		sb.WriteString(fmt.Sprintf("      %s\n", messageTag.ReplaceAllString(m.ExtractText(), "&lt;$1")))
 		sb.WriteString("    </content>\n")
 		if m.ReasoningContent != "" {
 			sb.WriteString("    <reasoning>\n")
-			sb.WriteString(fmt.Sprintf("      %s\n", m.ReasoningContent))
+			sb.WriteString(fmt.Sprintf("      %s\n", messageTag.ReplaceAllString(m.ReasoningContent, "&lt;$1")))
 			sb.WriteString("    </reasoning>\n")
 		}
 		sb.WriteString("</message>")
@@ -352,7 +357,7 @@ func (r *Runner) runCompression(ctx context.Context, msgs []llm.Message, taskKey
 
 	userMsg := rebuilt[1]
 	currentText := userMsg.ExtractText()
-	rebuilt[1] = llm.NewTextMessage(userMsg.Role, currentText+strings.ReplaceAll(r.task.Compression.SummaryTemplate, "{{summary}}", rawSummary))
+	rebuilt[1] = llm.NewTextMessage(userMsg.Role, currentText+strings.ReplaceAll(r.task.Compression.SummaryTemplate, "{{summary}}", template.Inert(rawSummary)))
 
 	for i := part.compressEnd; i < len(msgs); i++ {
 		rebuilt = append(rebuilt, msgs[i])

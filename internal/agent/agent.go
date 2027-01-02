@@ -1443,11 +1443,11 @@ func (a *Agent) buildMainTaskMessages(rule, changeFiles, diffs, planResult, conf
 	replacer := strings.NewReplacer(
 		"{{current_system_date_time}}", a.currentDate,
 		"{{system_rule}}", rule,
-		"{{change_files}}", changeFiles,
-		"{{related_changes}}", related,
-		"{{diffs}}", diffs,
-		"{{requirement_background}}", a.args.Background,
-		"{{plan_guidance}}", planResult,
+		"{{change_files}}", template.Inert(changeFiles),
+		"{{related_changes}}", template.Inert(related),
+		"{{diffs}}", template.Inert(diffs),
+		"{{requirement_background}}", template.Inert(a.args.Background),
+		"{{plan_guidance}}", template.Inert(planResult),
 		"{{confirmed_comments}}", confirmed,
 	)
 	messages := make([]llm.Message, 0, len(rawMsgs))
@@ -1781,12 +1781,15 @@ var filterTools = []llm.ToolDef{
 	},
 }
 
+// pathAttribute stops a crafted file name from leaving its attribute.
+var pathAttribute = strings.NewReplacer("\"", "&quot;", "\n", " ", "\r", " ")
+
 // buildConcatenatedDiffs formats all diffs in the group as per-file XML elements.
 func buildConcatenatedDiffs(diffs []model.Diff) string {
 	var sb strings.Builder
 	for i, d := range diffs {
 		sb.WriteString("<file path=\"")
-		sb.WriteString(d.NewPath)
+		sb.WriteString(pathAttribute.Replace(d.NewPath))
 		sb.WriteString("\">\n")
 		sb.WriteString(d.Diff)
 		sb.WriteString("\n</file>")
@@ -1857,7 +1860,7 @@ func (a *Agent) resolveGroupSystemRule(diffs []model.Diff) string {
 			sb.WriteString("\n")
 		}
 		sb.WriteString("<rules for=\"")
-		sb.WriteString(strings.Join(b.paths, ", "))
+		sb.WriteString(pathAttribute.Replace(strings.Join(b.paths, ", ")))
 		sb.WriteString("\">\n")
 		sb.WriteString(b.rule)
 		sb.WriteString("\n</rules>")
@@ -1870,10 +1873,10 @@ func (a *Agent) buildGroupPlanMessages(concatenatedDiffs, changeFiles, rule, rel
 	replacer := strings.NewReplacer(
 		"{{current_system_date_time}}", a.currentDate,
 		"{{system_rule}}", rule,
-		"{{change_files}}", changeFiles,
-		"{{related_changes}}", related,
-		"{{diffs}}", concatenatedDiffs,
-		"{{requirement_background}}", a.args.Background,
+		"{{change_files}}", template.Inert(changeFiles),
+		"{{related_changes}}", template.Inert(related),
+		"{{diffs}}", template.Inert(concatenatedDiffs),
+		"{{requirement_background}}", template.Inert(a.args.Background),
 		"{{plan_tools}}", formatToolDefs(a.args.PlanToolDefs),
 	)
 	messages := make([]llm.Message, 0, len(pt.Messages))
@@ -1982,7 +1985,7 @@ func (a *Agent) executeGroupReviewFilter(ctx context.Context, g FileGroup, from 
 	}
 	replacer := strings.NewReplacer(
 		"{{path}}", groupKey,
-		"{{diff}}", buildConcatenatedDiffs(g.Diffs),
+		"{{diff}}", template.Inert(buildConcatenatedDiffs(g.Diffs)),
 		"{{comments}}", buildGroupFilterCommentsJSON(candidateComments),
 	)
 	messages := make([]llm.Message, 0, len(ft.Messages))

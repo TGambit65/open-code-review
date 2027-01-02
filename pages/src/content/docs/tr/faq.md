@@ -110,7 +110,7 @@ ocr review --effort low --exclude '**/generated/**'
 
 ### LLM'ye gitmeden gizli bilgileri maskeleyebilir miyim? {#can-i-redact-secrets-before-they-re-sent-to-the-llm}
 
-OCR dosya içeriğindeki sırları otomatik gizlemez. Göndermeden önce değişikliklerden ve bağlamdan kaldırın. Hassas günlükleri herkese açık kayıtlarda paylaşmayın.
+OCR, kodu modele göndermeden önce parola, API anahtarı, token veya özel anahtar gibi görünen değerleri `[MASKED_SECRET_1:password]` biçiminde yer tutucularla değiştirir. Her sırrı tanıyamaz; bu yüzden onları yine de değişikliklerden ve bağlamdan kaldırın. Görev devri modunda dosyaları kendi ajanınız okur ve hiçbir şey değiştirilmez. Hassas günlükleri herkese açık kayıtlarda paylaşmayın.
 
 ## Diğer {#misc}
 

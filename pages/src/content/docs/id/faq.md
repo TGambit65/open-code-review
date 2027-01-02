@@ -110,7 +110,7 @@ ocr review --effort low --exclude '**/generated/**'
 
 ### Bisakah saya menyamarkan rahasia sebelum dikirim ke LLM? {#can-i-redact-secrets-before-they-re-sent-to-the-llm}
 
-OCR tidak otomatis menyamarkan rahasia dalam berkas. Hapus dari perubahan dan konteks sebelum dikirim. Jangan unggah log sensitif ke isu publik.
+Sebelum mengirim kode ke model, OCR mengganti nilai yang tampak seperti kata sandi, kunci API, token, atau kunci privat dengan penanda seperti `[MASKED_SECRET_1:password]`. OCR tidak bisa mengenali semua rahasia, jadi tetap hapus dari perubahan dan konteks. Dalam mode delegasi, agen Anda sendiri yang membaca berkas, sehingga tidak ada yang diganti. Jangan unggah log sensitif ke isu publik.
 
 ## Lain-lain {#misc}
 

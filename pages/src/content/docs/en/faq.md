@@ -110,7 +110,7 @@ ocr review --effort low --exclude '**/generated/**'
 
 ### Can I redact secrets before they're sent to the LLM?
 
-OCR does not automatically redact secrets in file contents. Remove them from the changes and any context before sending code. Do not post sensitive logs in public issues.
+OCR replaces values that look like passwords, API keys, tokens or private keys with placeholders such as `[MASKED_SECRET_1:password]` before it sends code to the model. It cannot recognize every secret, so still remove them from the changes and any context. In delegation mode your own agent reads the files, so nothing is replaced there. Do not post sensitive logs in public issues.
 
 ## Misc
 

@@ -1,0 +1,60 @@
+{
+  "title": "Retry a request, done right",
+  "kind": "clean",
+  "area": "errors",
+  "request": "Retry reads that fail with a server error, up to three tries, waiting longer each time."
+}
+-- before/src/http.ts --
+export class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Request failed with status ${status}`);
+    this.name = "HttpError";
+  }
+}
+
+export async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new HttpError(response.status);
+  }
+  return (await response.json()) as T;
+}
+-- after/src/http.ts --
+export class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Request failed with status ${status}`);
+    this.name = "HttpError";
+  }
+}
+
+const MAX_TRIES = 3;
+const FIRST_DELAY_MS = 200;
+
+function isTemporary(error: unknown): boolean {
+  return error instanceof HttpError && error.status >= 500;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function getOnce<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new HttpError(response.status);
+  }
+  return (await response.json()) as T;
+}
+
+export async function getJson<T>(url: string): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await getOnce<T>(url);
+    } catch (error) {
+      if (attempt === MAX_TRIES || !isTemporary(error)) {
+        throw error;
+      }
+    }
+    await wait(FIRST_DELAY_MS * 2 ** (attempt - 1));
+  }
+}

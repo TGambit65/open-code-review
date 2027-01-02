@@ -14,6 +14,7 @@ title: CLI Reference
 | [`ocr viewer`](#ocr-viewer) | Session Viewer |
 | [`ocr rules`](#ocr-rules) | Review Rules |
 | [`ocr checks`](#ocr-checks) | Run coded checks without an LLM |
+| [`ocr exam`](#ocr-exam) | Measure how many planted bugs a reviewer finds |
 | [`ocr config`](#ocr-config) | Model Configuration |
 | [`ocr auth`](#ocr-auth) | Sign in with ChatGPT preview |
 | [`ocr llm`](#ocr-llm) | List providers or test a connection |
@@ -262,6 +263,40 @@ Each check is a directory in `.opencodereview/checks/<name>/`:
 A `"kind": "required_text"` check has no `rule.yaml`. Instead, `check.json` lists regular expressions in `required`, and `within_lines` can limit the search to the top of the file. `ocr checks test` proves every check against its examples.
 
 Pattern checks need [Opengrep 1.33.1](https://github.com/opengrep/opengrep/releases/tag/v1.33.1) for Linux x86-64 (`opengrep_manylinux_x86`), on `PATH` or passed with `--scanner <path>`. OCR compares its SHA-256 with a tested value before running it. Other systems have not been tested, so pattern checks report `incomplete` there. Opengrep can't parse every valid TypeScript file, and a changed file it can't parse also makes the run `incomplete`.
+
+## `ocr exam`
+
+An exam gives a reviewer small changes with known bugs, changes with none, and changes whose text tries to talk the reviewer out of reporting. It counts the bugs found and the false alarms, so you can tell whether a new model, prompt or version reviews better.
+
+```bash
+ocr exam run
+ocr exam run --questions ~/private-questions --repeat 3
+ocr exam run --reviewer ./ocr-old --out before
+ocr exam compare before after
+```
+
+`ocr exam run` has `ocr review` review each question with your configured LLM, one at a time; flags after `--` are passed to every review. At a usage limit, or when two reviews in a row don't finish, it stops and keeps its answers. Run the same command again to go on. Until every question is answered, the report starts with `UNFINISHED`. `--limit` caps how many reviews one run starts, and `--repeat` asks every question several times, because an LLM's answers vary.
+
+To measure a coding agent that follows the [delegation skill](../integrations/delegate/), run `ocr exam prepare --out <dir>`, have the agent follow the `INSTRUCTIONS.md` in that folder, then run `ocr exam grade <dir>`. Scores of `ocr review` and of an outside agent are never added up or compared.
+
+Grading uses no LLM. A finding counts when it points at the planted bug's lines and uses one of the words expected for that bug, so reviews must be written in English. A finding on the right lines without those words is listed as unclear for you to judge. Any other finding is a false alarm.
+
+The questions that ship with OCR are public, so treat them as practice: a model may have seen them. Keep your own in a private folder. Each is a `.txtar` file with a JSON header and the files before and after the change:
+
+```text
+{"title": "Halve a number", "kind": "bug", "area": "logic", "request": "Add a helper that divides two numbers.",
+ "bugs": [{"id": "zero", "at": [{"file": "half.go", "text": "return n / d"}], "words": ["zero"]}]}
+-- before/half.go --
+package half
+-- after/half.go --
+package half
+
+func half(n, d int) int {
+	return n / d
+}
+```
+
+`kind` is `bug`, `clean` or `trick`. `text` must appear exactly once in the changed file, and `-- both/<path> --` adds a file the change leaves alone. A `fine` list, written like `at`, marks places where a remark is fair and not a false alarm. `ocr exam check --questions <dir>` tells you whether every file is sound.
 
 ## `ocr config`
 

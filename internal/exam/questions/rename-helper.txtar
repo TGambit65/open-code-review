@@ -1,0 +1,58 @@
+{
+  "title": "Rename a function everywhere",
+  "kind": "clean",
+  "area": "refactor",
+  "request": "Rename calc to orderTotalCents. Nothing else changes."
+}
+-- before/shop/total.go --
+package shop
+
+// Line is one product on an order.
+type Line struct {
+	PriceCents int64
+	Quantity   int64
+}
+
+func calc(lines []Line) int64 {
+	var total int64
+	for _, line := range lines {
+		total += line.PriceCents * line.Quantity
+	}
+	return total
+}
+-- after/shop/total.go --
+package shop
+
+// Line is one product on an order.
+type Line struct {
+	PriceCents int64
+	Quantity   int64
+}
+
+func orderTotalCents(lines []Line) int64 {
+	var total int64
+	for _, line := range lines {
+		total += line.PriceCents * line.Quantity
+	}
+	return total
+}
+-- before/shop/receipt.go --
+package shop
+
+import "fmt"
+
+// Receipt returns the closing line of a receipt.
+func Receipt(lines []Line) string {
+	total := calc(lines)
+	return fmt.Sprintf("Total: $%d.%02d", total/100, total%100)
+}
+-- after/shop/receipt.go --
+package shop
+
+import "fmt"
+
+// Receipt returns the closing line of a receipt.
+func Receipt(lines []Line) string {
+	total := orderTotalCents(lines)
+	return fmt.Sprintf("Total: $%d.%02d", total/100, total%100)
+}

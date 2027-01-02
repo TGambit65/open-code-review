@@ -4,6 +4,8 @@
 package com.alibaba.opencodereview.idea.services
 
 import com.alibaba.opencodereview.idea.model.CliRunOptions
+import com.alibaba.opencodereview.idea.model.CoverageGapFile
+import com.alibaba.opencodereview.idea.model.CoverageGaps
 import com.alibaba.opencodereview.idea.model.LogLevel
 import com.alibaba.opencodereview.idea.model.ReviewMode
 import com.alibaba.opencodereview.idea.model.ReviewState
@@ -176,6 +178,29 @@ class CliParseTest {
         val result = parseCliResult("""{"status":"success","comments":[{"path":"a","content":"c"}]}""")
         assertEquals(0, result.comments.single().startLine)
         assertEquals(0, result.comments.single().endLine)
+    }
+
+    @Test
+    fun `files the review did not cover become gaps`() {
+        val result = parseCliResult(
+            """
+            {"status":"complete","comments":[],"files":{"complete":false,"total":6,"reviewed":1,
+             "partly_reviewed":1,"code_only":0,"missed":1,"left_out":1,"not_needed":1,"files":[
+              {"path":"a.go","state":"reviewed"},
+              {"path":"b.go","state":"partly_reviewed","reason":"tool_limit"},
+              {"path":"c.md","state":"missed","reason":"unsupported_ext","detail":"file type not reviewed"},
+              {"path":"d.go","state":"left_out","reason":"user_exclude"}]}}
+            """.trimIndent(),
+        )
+        assertEquals(
+            CoverageGaps(2, 4, listOf(CoverageGapFile("b.go", "tool_limit"), CoverageGapFile("c.md", "file type not reviewed"))),
+            result.gaps,
+        )
+        assertNull(parseCliResult("""{"status":"complete","comments":[],"files":{"complete":true,"files":null}}""").gaps)
+        assertNull(parseCliResult("""{"status":"complete","comments":[]}""").gaps)
+        assertFailsWith<IllegalArgumentException> {
+            parseCliResult("""{"status":"complete","comments":[],"files":{"complete":"no"}}""")
+        }
     }
 
     @Test

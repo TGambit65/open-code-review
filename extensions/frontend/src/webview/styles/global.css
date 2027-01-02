@@ -956,6 +956,33 @@ body {
   font-weight: 500;
 }
 
+.coverage-notice {
+  padding: 12px 14px;
+  border-left: 2.5px solid #e6a845;
+  border-radius: 0 10px 10px 0;
+  background: var(--card-soft);
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  color: var(--ink-quiet);
+  line-height: 1.5;
+}
+
+.coverage-notice .cn-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.coverage-notice ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.coverage-notice code {
+  font-family: var(--font-mono);
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
 .cancelled-note {
   padding: 12px 14px;
   border-left: 2.5px solid var(--ink-faint);

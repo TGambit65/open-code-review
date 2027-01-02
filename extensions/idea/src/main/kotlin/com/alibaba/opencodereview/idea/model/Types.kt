@@ -100,6 +100,20 @@ data class AgentWarning(
     val message: String = "",
 )
 
+/** What a run that ended well still did not fully review. */
+@Serializable
+data class CoverageGaps(
+    val count: Int = 0,
+    val needed: Int = 0,
+    val files: List<CoverageGapFile> = emptyList(),
+)
+
+@Serializable
+data class CoverageGapFile(
+    val path: String,
+    val detail: String = "",
+)
+
 /** [status] stays a String: the CLI owns its value set (success / completed_with_errors /
  *  completed_with_warnings / skipped), and a new value appearing must not break parsing. */
 @Serializable
@@ -110,6 +124,8 @@ data class CliResult(
     val summary: ReviewSummary? = null,
     val message: String? = null,
     val executionError: String? = null,
+    /** Null when every file was covered, or when the CLI predates the file record. */
+    val gaps: CoverageGaps? = null,
 )
 
 @Serializable

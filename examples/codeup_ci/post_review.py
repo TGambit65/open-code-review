@@ -135,6 +135,9 @@ def _review_notice(review: dict, comments: list | None) -> str:
         return "Unrecognized review output."
     if summary.get("budget_exceeded"):
         return "Review budget exceeded."
+    files = review.get("files")
+    if isinstance(files, dict) and files.get("complete") is False:
+        return "Some files were not fully reviewed."
     if review.get("warnings"):
         return "Review completed with warnings."
     if not comments and summary.get("comments"):

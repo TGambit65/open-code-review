@@ -2432,6 +2432,32 @@ function coverageCell(value) {
     .replace(/\|/g, "&#124;").replace(/[\r\n]/g, " ");
 }
 
+// A change can name its files as it likes: as entities, Markdown characters stay
+// part of the name instead of adding a link or a mention to the summary.
+function fileCell(path) {
+  const name = coverageCell(path)
+    .replace(/[\\`*_~$@:[\]]|(?<=www)\./g, (char) => `&#${char.charCodeAt(0)};`);
+  return `<code>${name}</code>`;
+}
+
+// The files a finished review didn't fully cover, or null when it covered all.
+// The manifest only knows the selected files; this also counts those left out.
+function coverageGaps(result) {
+  const record = result.files;
+  if (record?.complete !== false) return null;
+  const files = (Array.isArray(record.files) ? record.files : [])
+    .filter(file => file?.path && ["missed", "partly_reviewed"].includes(file.state));
+  return {
+    files: new Map(files.map(file => [file.path, file])),
+    count: (record.missed || 0) + (record.partly_reviewed || 0),
+    needed: (record.total || 0) - (record.not_needed || 0) - (record.left_out || 0),
+  };
+}
+
+function gapReason(file) {
+  return coverageCell(file.detail || file.reason || "reason not recorded");
+}
+
 function formatReviewCoverage(result, checkpointRange) {
   const manifest = result.manifest || {};
   const state = manifest.terminal_state || result.status;
@@ -2442,20 +2468,28 @@ function formatReviewCoverage(result, checkpointRange) {
   ];
   const known = Array.isArray(coverage.selected) && outcomes.every(([key]) => Array.isArray(coverage[key]));
   const incomplete = ["partial", "failed", "completed_with_errors"].includes(state);
+  const gaps = coverageGaps(result);
   let heading = "";
   if (incomplete || (known && state !== "skipped")) {
     const label = {
       partial: "Partial review",
       failed: "Failed review",
       completed_with_errors: "Review completed with errors",
-      complete: "Complete review",
+      complete: gaps ? "Unfinished review" : "Complete review",
       skipped: "Review skipped",
     }[state] || "Review";
-    const count = known
+    const count = gaps && !incomplete
+      ? `${gaps.count} of ${gaps.needed} files not fully reviewed`
+      : known
       ? `${coverage.completed.length + coverage.reused.length} of ${coverage.selected.length} selected files covered`
       : "Coverage details unavailable";
     const waived = coverage.waived?.length ? ` · ${coverage.waived.length} waived` : "";
-    heading = `${incomplete ? "⚠️ " : ""}**OpenCodeReview · ${label}: ${count}${waived}**`;
+    heading = `${incomplete || gaps ? "⚠️ " : ""}**OpenCodeReview · ${label}: ${count}${waived}**`;
+    if (gaps && !incomplete && gaps.files.size) {
+      const shown = [...gaps.files].slice(0, 5).map(([path, file]) => `${fileCell(path)} (${gapReason(file)})`);
+      const more = gaps.files.size - shown.length;
+      heading += `\n\nNot fully reviewed: ${shown.join(", ")}${more ? ` and ${more} more in Review info` : ""}.`;
+    }
   }
   const range = [manifest.input, checkpointRange].find(pair =>
     /^[0-9a-f]{40}$/.test(pair?.resolved_base) && /^[0-9a-f]{40}$/.test(pair?.resolved_head)
@@ -2466,6 +2500,7 @@ function formatReviewCoverage(result, checkpointRange) {
   }
   const failedCauses = new Map();
   const rows = [];
+  const listed = new Set();
   for (const [key, label] of outcomes) {
     if (!Array.isArray(coverage[key])) continue;
     for (const item of coverage[key]) {
@@ -2474,9 +2509,16 @@ function formatReviewCoverage(result, checkpointRange) {
         const cause = item.classification || item.reason || "reason not recorded";
         failedCauses.set(cause, (failedCauses.get(cause) || 0) + 1);
       }
-      const reason = [item.classification, item.reason].filter(Boolean).map(coverageCell).join(": ");
-      rows.push(`| <code>${coverageCell(item.path)}</code> | ${label}${reason ? " — " + reason : ""} |`);
+      const partly = gaps?.files.get(item.path)?.state === "partly_reviewed" ? gaps.files.get(item.path) : null;
+      const reason = partly ? gapReason(partly)
+        : [item.classification, item.reason].filter(Boolean).map(coverageCell).join(": ");
+      rows.push(`| ${fileCell(item.path)} | ${partly ? "Partly reviewed" : label}${reason ? " — " + reason : ""} |`);
+      listed.add(item.path);
     }
+  }
+  for (const [path, file] of gaps?.files || []) {
+    if (listed.has(path)) continue;
+    rows.push(`| ${fileCell(path)} | Not reviewed — ${gapReason(file)} |`);
   }
   if (state === "failed") {
     const failure = manifest.run_failure;

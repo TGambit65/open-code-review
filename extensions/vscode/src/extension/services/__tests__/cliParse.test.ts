@@ -212,6 +212,32 @@ describe('parseCliResult', () => {
     expect(parseCliResult('{"status":"complete","comments":null}').comments).toEqual([]);
   });
 
+  it('lists the files a finished review did not cover', () => {
+    const files = {
+      complete: false, total: 6, reviewed: 1, partly_reviewed: 1, code_only: 0, missed: 1, left_out: 1, not_needed: 1,
+      files: [
+        { path: 'a.go', state: 'reviewed' },
+        { path: 'b.go', state: 'partly_reviewed', reason: 'tool_limit' },
+        { path: 'c.md', state: 'missed', reason: 'unsupported_ext', detail: 'file type not reviewed' },
+        { path: 'd.go', state: 'left_out', reason: 'user_exclude' },
+      ],
+    };
+    expect(parseCliResult(JSON.stringify({ status: 'complete', comments: [], files })).gaps).toEqual({
+      count: 2, needed: 4,
+      files: [{ path: 'b.go', detail: 'tool_limit' }, { path: 'c.md', detail: 'file type not reviewed' }],
+    });
+    for (const covered of [undefined, null, { complete: true, files: null }]) {
+      expect(parseCliResult(JSON.stringify({ status: 'complete', comments: [], files: covered })).gaps).toBeUndefined();
+    }
+  });
+
+  it('rejects a damaged file record instead of reporting full coverage', () => {
+    for (const files of ['bad', {}, { complete: 'no' }, { complete: false, missed: '1' }, { complete: false, files: [{}] }]) {
+      expect(() => parseCliResult(JSON.stringify({ status: 'complete', comments: [], files })))
+        .toThrow('Invalid review file record');
+    }
+  });
+
   it('ignores unknown top-level CLI fields', () => {
     expect(parseCliResult('{"status":"success","future_field":1,"comments":[]}').status).toBe('success');
   });

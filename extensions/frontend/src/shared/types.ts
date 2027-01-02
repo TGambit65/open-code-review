@@ -37,6 +37,13 @@ export interface AgentWarning {
   message: string;
 }
 
+/** What a run that ended well still did not fully review. */
+export interface CoverageGaps {
+  count: number;
+  needed: number;
+  files: { path: string; detail: string }[];
+}
+
 export interface CliResult {
   // Every status `ocr review` / `ocr scan` emits (cmd/opencodereview/output.go). With a session
   // manifest it is the terminal state: complete | partial | failed | skipped.
@@ -46,6 +53,8 @@ export interface CliResult {
   warnings: AgentWarning[];
   summary?: ReviewSummary;
   message?: string;
+  /** Absent when every file was covered, or when the CLI predates the file record. */
+  gaps?: CoverageGaps;
 }
 
 export interface ProviderEntry {

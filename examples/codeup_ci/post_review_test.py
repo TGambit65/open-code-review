@@ -79,6 +79,7 @@ class FormatSummaryCommentTests(unittest.TestCase):
     def test_no_issues(self):
         for review in ([], {"comments": []}, {"results": []}, {"issues": []},
                        {"status": "success", "comments": []},
+                       {"status": "success", "comments": [], "files": {"complete": True}},
                        {"status": "complete", "comments": None}):
             with self.subTest(review=review):
                 self.assertIn("No issues found", pr.format_summary_comment(review))
@@ -156,6 +157,7 @@ class FormatSummaryCommentTests(unittest.TestCase):
                        {"comments": [], "summary": {"budget_exceeded": True}},
                        {"comments": [], "summary": {"comments": 1}},
                        {"comments": [], "manifest": {"terminal_state": "partial"}},
+                       {"comments": [], "status": "success", "files": {"complete": False}},
                        {"comments": [], "status": "success", "review_status": "failed"}):
             with self.subTest(review=review):
                 comment = pr.format_summary_comment(review)

@@ -223,6 +223,21 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(len(rec.calls), 1)
         self.assertIn("Looks good to me", rec.calls[0]["message"])
 
+    def test_unfinished_review_is_not_an_all_clear(self):
+        files = {"complete": False, "missed": 1, "total": 2}
+        rec = Recorder()
+        pr.publish({"message": "1 of 2 files were not fully reviewed.", "files": files}, {}, rec)
+        self.assertEqual(rec.calls[0]["message"],
+                         "\u26a0\ufe0f **OpenCodeReview**: 1 of 2 files were not fully reviewed.")
+
+        rec = Recorder()
+        pr.publish({"files": files, "comments": [{"path": "a.go", "content": "finding"}]}, {}, rec)
+        self.assertIn("Some files were not fully reviewed.", rec.calls[-1]["message"])
+
+        rec = Recorder()
+        pr.publish({"message": "All good.", "files": {"complete": True}}, {}, rec)
+        self.assertIn("\u2705", rec.calls[0]["message"])
+
     def test_new_file_anchors_to_new_path(self):
         result = {
             "comments": [{

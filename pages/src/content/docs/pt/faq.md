@@ -110,7 +110,7 @@ ocr review --effort low --exclude '**/generated/**'
 
 ### Posso ocultar segredos antes de enviá-los ao LLM? {#can-i-redact-secrets-before-they-re-sent-to-the-llm}
 
-O OCR não mascara segredos nos arquivos automaticamente. Remova-os das alterações e do contexto antes do envio. Não publique logs confidenciais em issues.
+Antes de enviar o código ao modelo, o OCR troca valores que parecem senhas, chaves de API, tokens ou chaves privadas por marcadores como `[MASKED_SECRET_1:password]`. Ele não reconhece todos os segredos, portanto continue removendo-os das alterações e do contexto. No modo de delegação, quem lê os arquivos é o seu próprio agente, e nada é trocado. Não publique logs confidenciais em issues.
 
 ## Diversos {#misc}
 

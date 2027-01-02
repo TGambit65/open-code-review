@@ -67,7 +67,7 @@ export function App() {
                   onOpen={(i) => bridge.post({ type: 'jumpToComment', index: i })}
                   onAction={(i, action) => bridge.post({ type: 'commentAction', index: i, action })} />
               )}
-              {state.view === 'empty' && <EmptyView logs={state.logs} />}
+              {state.view === 'empty' && result && <EmptyView logs={state.logs} gaps={result.gaps} />}
               {state.view === 'cancelled' && <CancelledView />}
             </div>
           )}

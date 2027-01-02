@@ -714,6 +714,45 @@ class PublishTest(unittest.TestCase):
         self.assertIn("Covered by a previous run (result reused)", rec.final_summary_body)
         self.assertNotIn("⚠️", rec.final_summary_body)
 
+    def test_finished_review_names_the_files_it_did_not_cover(self):
+        selected = [{"path": "a.go"}, {"path": "b.go"}]
+        manifest = {"terminal_state": "complete", "coverage": {
+            "selected": selected, "completed": selected, "reused": [], "failed": [], "waived": []}}
+        files = {
+            "complete": False, "total": 11, "partly_reviewed": 1, "missed": 6, "not_needed": 2, "left_out": 1,
+            "files": [{"path": "a.go", "state": "reviewed"},
+                      {"path": "b.go", "state": "partly_reviewed", "reason": "tool_limit"}]
+                     + [{"path": "docs/%d.md" % i, "state": "missed", "detail": "file type not reviewed"}
+                        for i in range(6)]
+                     + [{"path": "gone.go", "state": "not_needed"}, {"path": "mine.go", "state": "left_out"}],
+        }
+        for comments in ([], [comment()]):
+            with self.subTest(findings=len(comments)):
+                _, rec = run_publish({"comments": comments, "warnings": [], "manifest": manifest,
+                                      "files": files, "message": "Review complete."})
+                body = rec.final_summary_body
+                visible = body.split("<details>")[0]
+                self.assertIn("⚠️ **OpenCodeReview · Unfinished review: 7 of 8 files not fully reviewed**", visible)
+                self.assertIn("Not fully reviewed: <code>b.go</code> (tool_limit), "
+                              "<code>docs/0.md</code> (file type not reviewed), ", visible)
+                self.assertIn(" and 2 more in Review info.", visible)
+                self.assertIn("<code>a.go</code> | Reviewed |", body)
+                self.assertIn("<code>b.go</code> | Partly reviewed — tool_limit |", body)
+                self.assertIn("<code>docs/5.md</code> | Not reviewed — file type not reviewed |", body)
+                for absent in ("✅", "Complete review", "gone.go", "mine.go"):
+                    self.assertNotIn(absent, body)
+
+        odd = ["a`[x](y)`@org&b_c_.js", "www.example.com/*a*|~b~.js"]
+        _, rec = run_publish({"comments": [], "warnings": [], "manifest": manifest, "files": {
+            "complete": False, "total": 4, "missed": 2,
+            "files": [{"path": path, "state": "missed", "reason": "timeout"} for path in odd]}})
+        for shown in ("<code>a&#96;&#91;x&#93;(y)&#96;&#64;org&amp;b&#95;c&#95;.js</code>",
+                      "<code>www&#46;example.com/&#42;a&#42;&#124;&#126;b&#126;.js</code>"):
+            self.assertEqual(rec.final_summary_body.count(shown), 2, "%s in the headline and the table" % shown)
+
+        _, rec = run_publish({"message": "1 of 2 files were not fully reviewed.", "files": {"complete": False}})
+        self.assertIn("⚠️ **OpenCodeReview**: 1 of 2 files", rec.final_summary_body)
+
     def test_warnings_in_summary(self):
         stats, rec = run_publish({"comments": [comment()], "warnings": [{"file": "a.py", "message": "skipped"}]})
         self.assertIn("1 warning(s)", rec.final_summary_body)

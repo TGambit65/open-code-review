@@ -134,11 +134,17 @@ func TestInjectDiffMap(t *testing.T) {
 		{NewPath: ".env", OldPath: ".env", Diff: "+hidden"},
 		{NewPath: "settings.txt", OldPath: "config/.netrc", Diff: "+hidden", IsRenamed: true},
 		{NewPath: ".env", OldPath: "plain.txt", Diff: "+hidden", IsRenamed: true},
+		{NewPath: "server.pem", OldPath: "/dev/null", Diff: "@@ -0,0 +1 @@\n+hidden", IsNew: true},
+		{NewPath: "wanted.pem", OldPath: "wanted.pem", Diff: "@@ -1 +1 @@\n+shown"},
 	}
+	a.args.FileFilter = &rules.FileFilter{Include: []string{"wanted.pem"}}
 
-	a.injectDiffMap()
+	a.injectDiffMap(a.selectFiles(a.diffs))
 
-	for _, path := range []string{".env", "settings.txt", "config/.netrc", "plain.txt"} {
+	if got, _ := frd.Execute(context.Background(), map[string]any{"path_array": []any{"wanted.pem"}}); !strings.Contains(got, "+shown") {
+		t.Errorf("the change to a key file that the user included is missing: %q", got)
+	}
+	for _, path := range []string{".env", "settings.txt", "config/.netrc", "plain.txt", "server.pem"} {
 		got, err := frd.Execute(context.Background(), map[string]any{"path_array": []any{path}})
 		if err != nil {
 			t.Fatal(err)

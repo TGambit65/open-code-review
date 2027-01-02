@@ -339,7 +339,7 @@ func (a *Agent) Run(ctx context.Context) ([]model.LlmComment, error) {
 	diffSpan.End()
 
 	// Filtered files may still provide context for related changes.
-	a.injectDiffMap()
+	a.injectDiffMap(decisions)
 	a.args.Tools.Freeze()
 
 	totalChanged := len(a.diffs)
@@ -652,18 +652,22 @@ func (a *Agent) loadDiffs(ctx context.Context) error {
 // injectDiffMap builds a read-only DiffMap from parsed diffs and sets it
 // on the FileReadDiffProvider. Must be called after loadDiffs and before
 // any concurrent access to the registry.
-func (a *Agent) injectDiffMap() {
+//
+// A change to a credential or key file stays out unless the user's own rules
+// put the file under review.
+func (a *Agent) injectDiffMap(decisions []fileDecision) {
 	var omitted model.SnapshotOmissions
 	if snapshot := a.args.WorkspaceSnapshot; snapshot != nil {
 		omitted = snapshot.Omitted
 	}
-	m := make(map[string]string, len(a.diffs))
-	for i := range a.diffs {
-		d := &a.diffs[i]
-		if omitted[d.NewPath] || allowedext.IsSecretPath(d.OldPath) || allowedext.IsSecretPath(d.NewPath) {
+	m := make(map[string]string, len(decisions))
+	for _, decision := range decisions {
+		d := decision.Diff
+		protected := allowedext.IsProtectedPath(d.OldPath) || allowedext.IsProtectedPath(d.NewPath)
+		if omitted[d.NewPath] || protected && !decision.selected() {
 			continue
 		}
-		m[effectivePath(*d)] = d.Diff
+		m[effectivePath(d)] = d.Diff
 	}
 	dm := tool.NewDiffMap(m)
 	if p, ok := a.args.Tools.Get(tool.FileReadDiff.Name()); ok {

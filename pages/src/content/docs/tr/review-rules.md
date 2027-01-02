@@ -46,6 +46,7 @@ Dosya atlamak için `exclude` kullanın. `include` bir izin listesi değildir. U
 | **`user_exclude`** | Deseni `exclude` listesinden kaldırın. |
 | **`changed_rule`** | Bu dosyayı dışarıda bırakan kural dosyası da bu değişiklikte düzenlenmiş. Dosyayı kendiniz inceleyin veya gerçekten dışlamak istiyorsanız kalıbı `--exclude` ile verin. |
 | **`review_rules`** | İnceleme kurallarını bu dosyadan alır ve bu değişiklik dosyayı düzenliyor. İnceleme yeni kurallara zaten uyduğundan düzenlemeyi kendiniz kontrol edin. |
+| **`hidden_value`** | Parolaya benzeyen bir değer yapay zekâdan gizlendi, ancak bu kod da olabilir. İnceleme o metni görmediğinden belirtilen satırları kendiniz kontrol edin. |
 | **`unsupported_ext`** | İzin listesi kontrolünü aşmak için uzantıyı `include` listesine ekleyin. |
 | **`default_path`** | Test veya üretilmiş kod gibi bir varsayılan dışlama kalıbı eşleşti. İncelemek için yolu `include` listesine ekleyin. |
 | **`provider_directory`** | Depo kökündeki `vendor/` ve `node_modules/` gibi dizinler diff alınırken atlanır. `include` bunu değiştiremez. |

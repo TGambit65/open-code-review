@@ -137,6 +137,11 @@ func (a *Agent) recordSelection(skipped []filerecord.File, decisions []scanSelec
 	for _, decision := range decisions {
 		if decision.reason == model.ExcludeNone {
 			a.files.Set(filerecord.For(decision.item.Path, filerecord.ReasonNotStarted))
+			lines := secretmask.UnclearLines(a.args.LLMClient, template.InertPath(decision.item.Path), template.Inert(decision.item.Content))
+			for i := range lines {
+				lines[i]++ // counted from 1
+			}
+			a.files.SetHidden(decision.item.Path, lines)
 		} else {
 			a.files.Set(filerecord.Excluded(decision.item.Path, decision.reason))
 		}

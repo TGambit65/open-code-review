@@ -409,7 +409,7 @@ func copyBounded(destination io.Writer, source io.Reader, limit int64) error {
 
 func (snapshot *WorkspaceSnapshot) treePatch(ctx context.Context, repo, old, next, renameMode string, paths ...string) ([]byte, error) {
 	runner := snapshot.Runner.WithAttributeSource(snapshot.Head)
-	args := []string{"-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", renameMode, "--src-prefix=a/", "--dst-prefix=b/", "--no-color", fmt.Sprintf("-U%d", DiffContextLines), "--end-of-options", old, next, "--"}
+	args := []string{"-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--submodule=short", renameMode, "--src-prefix=a/", "--dst-prefix=b/", "--no-color", fmt.Sprintf("-U%d", DiffContextLines), "--end-of-options", old, next, "--"}
 	return runner.Output(ctx, repo, append(args, paths...)...)
 }
 

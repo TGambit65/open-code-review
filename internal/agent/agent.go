@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	allowedext "github.com/alibaba/open-code-review/internal/config/allowlist"
 	"github.com/alibaba/open-code-review/internal/config/rules"
 	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/diff"
@@ -659,7 +660,7 @@ func (a *Agent) injectDiffMap() {
 	m := make(map[string]string, len(a.diffs))
 	for i := range a.diffs {
 		d := &a.diffs[i]
-		if omitted[d.NewPath] {
+		if omitted[d.NewPath] || allowedext.IsSecretPath(d.OldPath) || allowedext.IsSecretPath(d.NewPath) {
 			continue
 		}
 		m[effectivePath(*d)] = d.Diff

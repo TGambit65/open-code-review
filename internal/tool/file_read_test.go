@@ -841,3 +841,50 @@ func TestFileRead_InvalidLineArgs(test *testing.T) {
 		}
 	}
 }
+
+func TestFileReadChecksWhereAPathLeads(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{".aws", ".docker", ".git", "docs"} {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{".env", ".netrc", "id_rsa", "server.pem", ".aws/credentials", ".docker/config.json", ".git/config"} {
+		writeTestFile(t, dir, name, "hidden\n")
+	}
+	writeTestFile(t, dir, "docs/guide.txt", "shown\n")
+	provider := NewFileRead(&FileReader{RepoDir: dir, Mode: ModeWorkspace})
+	read := func(name string) string {
+		t.Helper()
+		got, err := provider.Execute(context.Background(), map[string]any{"file_path": name})
+		if err != nil {
+			t.Fatalf("Execute(%q): %v", name, err)
+		}
+		return got
+	}
+
+	for _, name := range []string{
+		"./.env", ".env/", ".env/.", "docs/../.env", ".ENV", ".netrc/", "id_rsa/", "id_rsa/.",
+		".aws/./credentials", ".aws//credentials", "docs/../.aws/credentials", `.aws\credentials`,
+		".docker/./config.json", ".docker//config.json", ".git/config", "docs/../.GIT/config", "server.pem", "server.pem/",
+		"id_rsa.", "id_rsa ", "id_rsa::$DATA",
+	} {
+		if got := read(name); !strings.Contains(got, "not allowed") || strings.Contains(got, "hidden") {
+			t.Errorf("Execute(%q) = %q, want a refusal", name, got)
+		}
+	}
+	if got := read("docs/../docs/guide.txt"); !strings.Contains(got, "shown") {
+		t.Errorf("an ordinary file was refused: %q", got)
+	}
+
+	for link, target := range map[string]string{"settings.txt": ".env", "cloud": ".aws", "docs/repo.txt": "../.git/config"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+	}
+	for _, name := range []string{"settings.txt", "cloud/credentials", "docs/repo.txt"} {
+		if got := read(name); !strings.Contains(got, "not allowed") || strings.Contains(got, "hidden") {
+			t.Errorf("link %q = %q, want a refusal", name, got)
+		}
+	}
+}

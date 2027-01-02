@@ -133,7 +133,7 @@ func (p *CodeSearchProvider) buildGrepArgs(searchText string, caseSensitive bool
 		cmdArgs = append(cmdArgs, "-F")
 	}
 
-	cmdArgs = append(cmdArgs, "-n", "--column", "--no-color")
+	cmdArgs = append(cmdArgs, "-n", "--column", "--no-color", "-z")
 	// git grep limits matches per file. Fetch one extra to distinguish an exact
 	// limit from truncated results, then enforce the global limit below.
 	cmdArgs = append(cmdArgs, "--max-count", fmt.Sprintf("%d", gitGrepMaxCount+1))
@@ -247,12 +247,9 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 	var fileOrder []string
 	seen := make(map[string]bool)
 
-	hasRef := p.FileReader.Ref != ""
-	splitN := 4
-	offset := 0
-	if hasRef {
-		splitN = 5
-		offset = 1
+	refPrefix := ""
+	if p.FileReader.Ref != "" {
+		refPrefix = p.FileReader.Ref + ":"
 	}
 
 	matchCount := 0
@@ -262,15 +259,17 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, ":", splitN)
-		if len(parts) < splitN {
+		// With -z, NUL ends each field and Git prints the path as it is instead
+		// of quoting it, so the check below sees the real name.
+		parts := strings.SplitN(line, "\x00", 4)
+		if len(parts) < 4 {
 			continue
 		}
-		fname := parts[offset]
-		if allowedext.IsSecretPath(strings.ReplaceAll(fname, "\\", "/")) {
+		fname := strings.TrimPrefix(parts[0], refPrefix)
+		if allowedext.IsProtectedPath(fname) {
 			continue
 		}
-		ln, parseErr := strconv.Atoi(parts[offset+1])
+		ln, parseErr := strconv.Atoi(parts[1])
 		if parseErr != nil {
 			continue
 		}
@@ -281,8 +280,8 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 			truncated = true
 			continue
 		}
-		text := parts[offset+3]
-		column, err := strconv.Atoi(parts[offset+2])
+		text := parts[3]
+		column, err := strconv.Atoi(parts[2])
 		if err != nil || column < 1 || column-1 > len(text) {
 			continue
 		}

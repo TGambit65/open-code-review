@@ -23,6 +23,8 @@ The Review and Scan agents call these tools during their main loop. Plan cannot 
 
 Read numbered lines from a file, not a directory. When `IS_TRUNCATED` is `true` because of the 500-line or 256 KiB limit, resume after the last line in `LINE_RANGE`. The 2,048-byte limit per line also sets `IS_TRUNCATED`, but narrowing the range cannot recover the omitted part of a line.
 
+Credential files such as `.env`, `id_rsa` and `.netrc`, key files such as `.pem`, and everything in `.git` are refused. `code_search` leaves them out of its results.
+
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `file_path` | string | Required | Path relative to the repository root. |

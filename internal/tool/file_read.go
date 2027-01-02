@@ -5,6 +5,7 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -75,8 +76,8 @@ func (p *FileReadProvider) execute(ctx context.Context, args map[string]any) (st
 	if filePath == "" {
 		return "Error: file_path is required", nil
 	}
-	if allowedext.IsSecretPath(strings.ReplaceAll(filePath, "\\", "/")) {
-		return fmt.Sprintf("Error: reading secret file %q is not allowed", filePath), nil
+	if allowedext.IsProtectedPath(filePath) {
+		return secretFileRefusal(filePath), nil
 	}
 
 	startLine, err := ParseFileReadLine("start_line", args["start_line"])
@@ -102,6 +103,9 @@ func (p *FileReadProvider) execute(ctx context.Context, args map[string]any) (st
 	}
 
 	lines, totalLines, err := p.FileReader.ReadLines(ctx, filePath, startLine, maxLines)
+	if errors.Is(err, errSecretTarget) {
+		return secretFileRefusal(filePath), nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -158,6 +162,10 @@ func (p *FileReadProvider) execute(ctx context.Context, args map[string]any) (st
 		sb.WriteString(fmt.Sprintf("\nNote: Results truncated to %d lines. Please narrow your line range.\n", fileReadMaxLines))
 	}
 	return sb.String(), nil
+}
+
+func secretFileRefusal(filePath string) string {
+	return fmt.Sprintf("Error: reading secret file %q is not allowed", filePath)
 }
 
 // capFileReadLine caps one rendered line at fileReadMaxLineBytes. The cut

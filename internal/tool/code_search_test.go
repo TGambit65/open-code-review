@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1221,6 +1222,16 @@ func TestCodeSearchSkipsSecretPaths(t *testing.T) {
 	dir := setupTestRepo(t)
 	writeTestFile(t, dir, ".env", "SERVICE_KEY=needle\n")
 	writeTestFile(t, dir, "pkg/.env.production", "SERVICE_KEY=needle\n")
+	writeTestFile(t, dir, "pkg/server.pem", "SERVICE_KEY=needle\n")
+	if runtime.GOOS != "windows" {
+		for _, folder := range []string{"q\"uote", "co:lon"} {
+			if err := os.Mkdir(filepath.Join(dir, folder), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, dir, folder+"/.env", "SERVICE_KEY=needle\n")
+			writeTestFile(t, dir, folder+"/plain.txt", "needle\n")
+		}
+	}
 	writeTestFile(t, dir, "config.go", "package main // needle\n")
 	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "add settings"}} {
 		cmd := exec.Command("git", args...)
@@ -1240,8 +1251,11 @@ func TestCodeSearchSkipsSecretPaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(got, "config.go") || strings.Contains(got, ".env") || strings.Contains(got, "SERVICE_KEY") {
-			t.Errorf("ref %q: got %q, want only config.go", reader.Ref, got)
+		if !strings.Contains(got, "config.go") || strings.Contains(got, ".env") || strings.Contains(got, ".pem") || strings.Contains(got, "SERVICE_KEY") {
+			t.Errorf("ref %q: got %q, want only ordinary files", reader.Ref, got)
+		}
+		if runtime.GOOS != "windows" && (!strings.Contains(got, "q\"uote/plain.txt") || !strings.Contains(got, "co:lon/plain.txt")) {
+			t.Errorf("ref %q: got %q, want files whose folder names hold a quote or a colon", reader.Ref, got)
 		}
 		got, err = p.Execute(context.Background(), map[string]any{"search_text": "SERVICE_KEY"})
 		if err != nil {

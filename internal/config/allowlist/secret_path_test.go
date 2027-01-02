@@ -130,3 +130,29 @@ func TestIsSecretPath(t *testing.T) {
 		})
 	}
 }
+
+func TestIsProtectedPath(t *testing.T) {
+	for name, want := range map[string]bool{
+		"id_rsa/.":                true,
+		"a/../.aws/credentials":   true,
+		".docker//config.json":    true,
+		`C:\repo\.env`:            true,
+		".git/config":             true,
+		"sub/.git/config":         true,
+		"certs/Server.PEM":        true,
+		"a:b.pem":                 true,
+		"release.p12":             true,
+		"id_rsa::$DATA":           true,
+		".netrc. ":                true,
+		".github/workflows/a.yml": false,
+		".gitignore":              false,
+		".env.example":            false,
+		"internal/keys.go":        false,
+		"a:b/main.go":             false,
+		"../main.go":              false,
+	} {
+		if got := IsProtectedPath(name); got != want {
+			t.Errorf("IsProtectedPath(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

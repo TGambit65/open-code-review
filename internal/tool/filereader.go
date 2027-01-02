@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	allowedext "github.com/alibaba/open-code-review/internal/config/allowlist"
 	"github.com/alibaba/open-code-review/internal/gitcmd"
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/pathutil"
@@ -68,6 +69,8 @@ type FileReader struct {
 	Runner  *gitcmd.Runner
 	Omitted model.SnapshotOmissions
 }
+
+var errSecretTarget = errors.New("the path leads to a secret file")
 
 type FileReadPathError struct {
 	message string
@@ -159,6 +162,10 @@ func (fr *FileReader) resolveWorkspacePath(path string) (string, error) {
 	}
 	if !pathutil.WithinBase(repoRoot, resolvedPath) {
 		return "", fmt.Errorf("file path %q is outside repository", path)
+	}
+	// A link with an ordinary name can point at a secret file.
+	if relative, err := filepath.Rel(repoRoot, resolvedPath); err == nil && allowedext.IsProtectedPath(relative) {
+		return "", fmt.Errorf("read file %q: %w", path, errSecretTarget)
 	}
 	info, err := os.Stat(resolvedPath)
 	if err != nil {

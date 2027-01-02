@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -112,6 +113,7 @@ func (m *Masker) maskAssignments(text string, in section) string {
 				continue
 			}
 		}
+		line = m.maskCommands(line, in.kind)
 		if pending == nil && !mentionsCredential(line) {
 			out.WriteString(line)
 			continue
@@ -319,6 +321,9 @@ func findValue(open *quotes, start, end int, n name, kind filetype) (int, int, v
 		default:
 			from := end + at[1]
 			until := closingQuote(line, from, backslashes, quote)
+			if at := strings.IndexByte(line[from:until], quote); at >= 0 && strings.ContainsAny(mark, "@rR") {
+				until = from + at // a backslash escapes nothing here
+			}
 			if strings.ContainsAny(mark, "fF$") && strings.Contains(line[from:until], "{") {
 				return 0, 0, in // f"{run(x)}" holds code
 			}
@@ -399,7 +404,8 @@ func closingQuote(line string, start int, backslashes string, quote byte) int {
 		if before < len(backslashes) {
 			return start
 		}
-		if before > len(backslashes) {
+		// Two backslashes are one in the text, and escape no quote.
+		if (before-len(backslashes))/(len(backslashes)+1)%2 == 1 {
 			if escaped < 0 {
 				escaped = at
 			}
@@ -408,7 +414,7 @@ func closingQuote(line string, start int, backslashes string, quote byte) int {
 		if escaped >= 0 && strings.ContainsAny(window[escaped:at], " \t<>") {
 			return start + escaped
 		}
-		return start + at - before
+		return start + at - len(backslashes)
 	}
 	return start
 }
@@ -447,11 +453,19 @@ func envEnd(line string, start int) int {
 			return at
 		case c == '(' || c == '`':
 			return start
-		case strings.IndexByte(";&|<>", c) >= 0 && !isDigit(next) && !isBlank(next) && strings.IndexByte("!#%^", next) < 0:
+		case strings.IndexByte(";&|<>", c) >= 0 && !isBlank(next) && strings.IndexByte("!#%^", next) < 0 &&
+			(!isDigit(next) || strings.Contains(firstWord(line[at:limit]), "/")):
 			return at
 		}
 	}
 	return limit
+}
+
+func firstWord(text string) string {
+	if at := strings.IndexFunc(text, unicode.IsSpace); at >= 0 {
+		return text[:at]
+	}
+	return text
 }
 
 // settingEnd takes the rest of the line, without a comment.

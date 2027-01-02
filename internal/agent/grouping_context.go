@@ -44,6 +44,9 @@ func (a *groupingAnalysis) relatedContext(ids []int) string {
 		}{Target: a.files[from].NewPath, Related: f.NewPath}
 		if a.profiles[to].tokens <= budget && len(f.Diff) <= maxEvidenceFileBytes {
 			item.Patch = f.Diff
+			if a.hide != nil {
+				item.Patch = a.hide(f.NewPath, f.Diff)
+			}
 		}
 		prefix := text
 		if prefix == "" {

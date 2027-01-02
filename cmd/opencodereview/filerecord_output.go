@@ -6,9 +6,12 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/alibaba/open-code-review/internal/agent"
 	"github.com/alibaba/open-code-review/internal/filerecord"
+	"github.com/alibaba/open-code-review/internal/llm"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 )
 
@@ -45,13 +48,22 @@ func outputFileRecordText(out io.Writer, files *filerecord.Record) {
 		return
 	}
 	fmt.Fprintf(out, "\nFiles: %s.\n", files.Counts())
-	gaps := files.Gaps(gapPathLimit)
-	if len(gaps) == 0 {
-		return
+	if gaps := files.Gaps(gapPathLimit); len(gaps) > 0 {
+		fmt.Fprintln(out, "Not fully reviewed:")
+		for _, gap := range gaps {
+			fmt.Fprintf(out, "- %s\n", sanitizeTerminal(gap))
+		}
 	}
-	fmt.Fprintln(out, "Not fully reviewed:")
-	for _, gap := range gaps {
-		fmt.Fprintf(out, "- %s\n", sanitizeTerminal(gap))
+	if left := files.LeftOutFiles(gapPathLimit); left != "" {
+		fmt.Fprintf(out, "Left out at your request: %s\n", sanitizeTerminal(left))
+	}
+}
+
+// reportHiddenValues lets the person notice when ordinary code was taken for a
+// credential, or when a credential they expected to be hidden was not.
+func reportHiddenValues(client llm.LLMClient) {
+	if hidden := secretmask.Hidden(client); hidden > 0 {
+		fmt.Fprintf(os.Stderr, "[ocr] Hid %d value(s) that look like credentials from the AI.\n", hidden)
 	}
 }
 

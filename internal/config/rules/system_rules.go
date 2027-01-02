@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/alibaba/open-code-review/internal/ocrhome"
@@ -198,6 +200,10 @@ type ProjectRule struct {
 	Rules   []ProjectRuleEntry `json:"rules"`
 	Include []string           `json:"include,omitempty"`
 	Exclude []string           `json:"exclude,omitempty"`
+
+	// repositoryFiles are the files of the repository that these rules come
+	// from, as slash-separated paths.
+	repositoryFiles []string
 }
 
 func (r *ProjectRule) validatePatterns() error {
@@ -218,6 +224,10 @@ func (r *ProjectRule) validatePatterns() error {
 type FileFilter struct {
 	Include []string
 	Exclude []string
+	// FromRepository are the patterns in Exclude that a rule file in the
+	// repository gave, rather than the person who runs the review, and
+	// RepositoryFiles are the files that rule file consists of.
+	FromRepository, RepositoryFiles []string
 }
 
 // Validate reports malformed patterns before they can silently change file selection.
@@ -253,6 +263,31 @@ func (f *FileFilter) IsUserExcluded(path string) bool {
 		}
 	}
 	return false
+}
+
+// AddExcludes adds patterns from the person who runs the review. One that the
+// repository gives too is theirs from now on.
+func (f *FileFilter) AddExcludes(patterns []string) {
+	f.Exclude = append(f.Exclude, patterns...)
+	f.FromRepository = slices.DeleteFunc(f.FromRepository, func(given string) bool {
+		return slices.ContainsFunc(patterns, func(pattern string) bool { return strings.EqualFold(pattern, given) })
+	})
+}
+
+// ExcludedByRepository reports whether only the repository's own rule file
+// excludes path.
+func (f *FileFilter) ExcludedByRepository(path string) bool {
+	lowerPath, found := strings.ToLower(path), false
+	for _, pattern := range f.Exclude {
+		if !matchGlob(pattern, lowerPath) {
+			continue
+		}
+		if !slices.Contains(f.FromRepository, pattern) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // IsUserIncluded reports whether the given path matches any user include pattern.
@@ -319,7 +354,7 @@ func NewResolver(repoDir, customRulePath string, opts ResolverOptions) (LoadedRe
 
 	var customRule *ProjectRule
 	if customRulePath != "" {
-		cr, err := loadRuleFile(customRulePath)
+		cr, err := loadRuleFile(customRulePath, repoDir)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -379,6 +414,9 @@ func buildFileFilterFor(w io.Writer, goos string, layers ...*ProjectRule) *FileF
 		for _, p := range pr.Exclude {
 			f.Exclude = append(f.Exclude, strings.ToLower(p))
 		}
+		if f.RepositoryFiles = pr.repositoryFiles; f.RepositoryFiles != nil {
+			f.FromRepository = slices.Clone(f.Exclude)
+		}
 		return f
 	}
 	return nil
@@ -408,7 +446,7 @@ func loadGlobalRule() (*ProjectRule, error) {
 	return &pr, nil
 }
 
-func loadRuleFile(path string) (*ProjectRule, error) {
+func loadRuleFile(path, repoDir string) (*ProjectRule, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read rule file %s: %w", path, err)
@@ -419,6 +457,9 @@ func loadRuleFile(path string) (*ProjectRule, error) {
 	}
 	if err := pr.validatePatterns(); err != nil {
 		return nil, fmt.Errorf("validate rule file %s: %w", path, err)
+	}
+	if repoDir != "" {
+		pr.repositoryFiles = repositoryFiles(repoDir, path, filepath.Dir(path), pr.Rules)
 	}
 	resolveRuleEntries(pr.Rules, filepath.Dir(path), "")
 	return &pr, nil
@@ -467,10 +508,79 @@ func loadProjectRule(repoDir string, strict bool) (*ProjectRule, error) {
 	if err := pr.validatePatterns(); err != nil {
 		return nil, fmt.Errorf("validate project rule %s: %w", path, err)
 	}
+	pr.repositoryFiles = repositoryFiles(repoDir, path, repoDir, pr.Rules)
 	if err := resolveRuleEntries(pr.Rules, repoDir, confineRoot); strict && err != nil {
 		return nil, err
 	}
 	return &pr, nil
+}
+
+// repositoryFiles lists ruleFile and the rule texts it refers to, which base
+// resolves, if the repository holds ruleFile. Each is listed both as it is
+// written and where a link leads, with the folders above it, since any of them
+// can be a link that decides what is read.
+func repositoryFiles(repoDir, ruleFile, base string, entries []ProjectRuleEntry) []string {
+	root, err := pathutil.CanonicalPath(repoDir)
+	if err != nil {
+		return nil
+	}
+	var files []string
+	add := func(file string) bool {
+		pairs := [][2]string{{repoDir, file}, {root, file}}
+		if resolved, err := pathutil.CanonicalPath(file); err == nil {
+			pairs = append(pairs, [2]string{root, resolved})
+		}
+		found := false
+		for _, pair := range pairs {
+			rel, err := relativeTo(pair[0], pair[1])
+			if err != nil || !filepath.IsLocal(rel) {
+				continue
+			}
+			found = true
+			for rel = filepath.ToSlash(rel); rel != "."; rel = path.Dir(rel) {
+				files = append(files, rel)
+			}
+		}
+		return found
+	}
+	if !add(ruleFile) {
+		return nil
+	}
+	for _, entry := range entries {
+		if !looksLikeFilePath(entry.Rule) {
+			continue
+		}
+		if filepath.IsAbs(entry.Rule) {
+			add(entry.Rule)
+		} else {
+			add(filepath.Join(base, entry.Rule))
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
+func relativeTo(base, file string) (string, error) {
+	base, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	if file, err = filepath.Abs(file); err != nil {
+		return "", err
+	}
+	return filepath.Rel(base, file)
+}
+
+// RepositoryFiles lists the repository's own files that the custom and project
+// rules come from.
+func (c *composedResolver) RepositoryFiles() []string {
+	var files []string
+	for _, layer := range []*ProjectRule{c.custom, c.project} {
+		if layer != nil {
+			files = append(files, layer.repositoryFiles...)
+		}
+	}
+	return files
 }
 
 // Resolve checks each layer in priority order; first match wins. User rules

@@ -321,6 +321,23 @@ func (sh *SessionHistory) RecordReviewItemReused(filePath, oldPath, newPath, fin
 	}
 }
 
+// RecordScannedFile persists the checkpoint of one scanned file. A scan has no
+// manifest, so its checkpoint also says whether the file's review fell short.
+// sourceSessionID names the session it was reused from, if any.
+func (sh *SessionHistory) RecordScannedFile(item ResumeItem, sourceSessionID string) {
+	if sh == nil {
+		return
+	}
+	sh.GetOrCreateFileSession(item.FilePath)
+	recordType := "review_item_done"
+	if sourceSessionID != "" {
+		recordType = "review_item_reused"
+	}
+	if p := sh.persist; p != nil {
+		p.writeReviewItemRecord(recordType, item, sourceSessionID, "")
+	}
+}
+
 // RecordResumeLineage persists the run's single resume_lineage event. A nil
 // lineage is a non-resumed run and writes nothing.
 func (sh *SessionHistory) RecordResumeLineage(l *ResumeLineage) {

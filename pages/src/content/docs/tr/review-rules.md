@@ -44,6 +44,7 @@ Dosya atlamak için `exclude` kullanın. `include` bir izin listesi değildir. U
 | **`binary`** | İşlem gerekmez; ikili dosyada incelenebilir metin yoktur. |
 | **`secret_exclude`** | İşlem gerekmez; `.env`, `id_rsa` ve `.netrc` gibi kimlik bilgisi dosyaları bir `include` kalıbıyla eşleşse bile incelemeye alınmaz. |
 | **`user_exclude`** | Deseni `exclude` listesinden kaldırın. |
+| **`changed_rule`** | Bu dosyayı dışarıda bırakan kural dosyası da bu değişiklikte düzenlenmiş. Dosyayı kendiniz inceleyin veya gerçekten dışlamak istiyorsanız kalıbı `--exclude` ile verin. |
 | **`unsupported_ext`** | İzin listesi kontrolünü aşmak için uzantıyı `include` listesine ekleyin. |
 | **`default_path`** | Test veya üretilmiş kod gibi bir varsayılan dışlama kalıbı eşleşti. İncelemek için yolu `include` listesine ekleyin. |
 | **`provider_directory`** | Depo kökündeki `vendor/` ve `node_modules/` gibi dizinler diff alınırken atlanır. `include` bunu değiştiremez. |

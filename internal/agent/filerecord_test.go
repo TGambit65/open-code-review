@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/alibaba/open-code-review/internal/config/template"
@@ -40,12 +41,14 @@ func TestFileRecordShowsReviewsThatFellShort(t *testing.T) {
 		a.args.CommentCollector.Add(model.LlmComment{Path: "a.go", Content: text})
 	}
 	tests := []struct {
-		name   string
-		rounds int
-		budget int64
-		answer func(a *Agent, call int) (*llm.ChatResponse, error)
-		state  filerecord.State
-		reason string
+		name     string
+		rounds   int
+		requests int
+		tokens   int
+		budget   int64
+		answer   func(a *Agent, call int) (*llm.ChatResponse, error)
+		state    filerecord.State
+		reason   string
 	}{
 		{
 			name:   "finished",
@@ -112,13 +115,46 @@ func TestFileRecordShowsReviewsThatFellShort(t *testing.T) {
 			},
 			state: filerecord.PartlyReviewed, reason: filerecord.ReasonLimitReached,
 		},
+		{
+			name:     "told to wrap up because the tokens ran out",
+			requests: 5,
+			budget:   50_000,
+			answer: func(_ *Agent, call int) (*llm.ChatResponse, error) {
+				if call > 1 {
+					return agentTaskDoneResponse(), nil
+				}
+				costly := emptyResponse()
+				costly.Usage = &llm.UsageInfo{PromptTokens: 60_000}
+				return costly, nil
+			},
+			state: filerecord.PartlyReviewed, reason: filerecord.ReasonLimitReached,
+		},
+		{
+			name:   "no room in the prompt for the second round",
+			rounds: 2,
+			tokens: 500,
+			answer: func(a *Agent, call int) (*llm.ChatResponse, error) {
+				if call > 1 {
+					t.Error("the second round was sent all the same")
+				}
+				for range confirmedCap - 1 {
+					finding(a, strings.Repeat("word ", 60))
+				}
+				return agentTaskDoneResponse(), nil
+			},
+			state: filerecord.PartlyReviewed, reason: filerecord.ReasonCutShort,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &scriptedClient{}
 			a := newManifestFlowAgentWithClient(t, []model.Diff{change}, nil, client)
 			client.answer = func(call int) (*llm.ChatResponse, error) { return tt.answer(a, call) }
-			a.args.Template.MaxToolRequestTimes = 1
+			a.args.Template.MaxToolRequestTimes = max(tt.requests, 1)
+			if tt.tokens > 0 {
+				a.args.Template.MaxTokens = tt.tokens
+				a.args.Template.MainTask.Messages = []template.ChatMessage{{Role: "user", Content: "Review {{diffs}} {{confirmed_comments}}"}}
+			}
 			a.args.Template.MaxReviewRounds = tt.rounds
 			a.args.MaxTokensBudget = tt.budget
 			a.runner = New(a.args).runner

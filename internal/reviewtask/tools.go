@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/alibaba/open-code-review/internal/config/template"
 	"github.com/alibaba/open-code-review/internal/diff"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
@@ -54,10 +55,11 @@ func (r *Runner) ownedComments(comments []model.LlmComment, targets []model.Diff
 	return owned
 }
 
-// restoreQuotedCode gives a comment back the credentials that were hidden from
-// the AI, but only ones the files under review hold already. Without them the
-// quote could not be found in the file, and applying the suggestion would
-// write a placeholder into it. The comment's prose keeps the placeholder.
+// restoreQuotedCode gives a comment back what was changed in the code the AI
+// saw: tags that were made harmless, and hidden credentials, but only ones the
+// files under review hold already. Without them the quote could not be found in
+// the file, and applying the suggestion would write a placeholder into it. The
+// comment's prose keeps the placeholder.
 func (r *Runner) restoreQuotedCode(cm *model.LlmComment, d *model.Diff, targets []model.Diff) {
 	sources := make([]string, 0, 2*len(targets)+2)
 	if d != nil {
@@ -66,8 +68,10 @@ func (r *Runner) restoreQuotedCode(cm *model.LlmComment, d *model.Diff, targets 
 	for i := range targets {
 		sources = append(sources, targets[i].Diff, targets[i].NewFileContent)
 	}
-	cm.ExistingCode = secretmask.RestoreCode(r.deps.LLMClient, cm.ExistingCode, sources...)
-	cm.SuggestionCode = secretmask.RestoreCode(r.deps.LLMClient, cm.SuggestionCode, sources...)
+	restore := func(code string) string {
+		return template.Active(secretmask.RestoreCode(r.deps.LLMClient, code, sources...), sources...)
+	}
+	cm.ExistingCode, cm.SuggestionCode = restore(cm.ExistingCode), restore(cm.SuggestionCode)
 }
 
 // executeToolCall dispatches a single tool call from the LLM response and
@@ -202,7 +206,8 @@ func (r *Runner) executeToolCall(ctx context.Context, taskKey string, call llm.T
 						// itself — moving it would silently change what
 						// TaskRecord.Duration measures.
 						rlStart := time.Now()
-						msgs := diff.BuildReLocationMessages(cm, d, r.deps.Template.ReLocationTask)
+						quoted := secretmask.HideQuotes(r.deps.LLMClient, comments[i:i+1])[0]
+						msgs := diff.BuildReLocationMessages(&quoted, d, r.deps.Template.ReLocationTask)
 						if len(msgs) > 0 {
 							fs := r.deps.Session.GetOrCreateFileSession(cm.Path)
 							rlRec := fs.AppendTaskRecord(session.ReLocationTask, msgs)

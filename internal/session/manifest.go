@@ -86,6 +86,9 @@ const (
 	// UnfinishedLimit marks a review that used up its rounds or tokens and was
 	// told to wrap up.
 	UnfinishedLimit Unfinished = "limit_reached"
+	// UnfinishedRules marks a file that holds the rules the review follows. An
+	// edit to them can't be judged by a review that obeys it.
+	UnfinishedRules Unfinished = "review_rules"
 )
 
 // RunFailureClass classifies why the whole run stopped. It is a distinct

@@ -268,6 +268,7 @@ func executeScanContext(ctx context.Context, opts scanOptions) (retErr error) {
 	startTime := time.Now()
 
 	comments, err := ag.Run(ctx)
+	reportHiddenValues(rt.Client)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.RecordError(err)

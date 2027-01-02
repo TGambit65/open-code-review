@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/llmloop"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/tool"
 )
 
@@ -58,6 +60,7 @@ func TestFileRecordAccountsForEveryScannedFile(t *testing.T) {
 		"broken.go":       "missed provider",
 		"slow.go":         "missed timeout",
 		"wordy.go":        "missed too_large",
+		"tight.go":        "missed too_large",
 		"vendor/lib/x.go": "missed provider_directory",
 		"ignored.go":      "missed gitignore",
 		"notes.md":        "missed unsupported_ext",
@@ -68,6 +71,8 @@ func TestFileRecordAccountsForEveryScannedFile(t *testing.T) {
 	}
 	writeFile(t, repo, "logo.go", []byte("\x00\x01\x02"))
 	writeFile(t, repo, "wordy.go", []byte(strings.Repeat("word ", 2000)))
+	// Small enough to be selected, too large once the prompt is around it.
+	writeFile(t, repo, "tight.go", []byte(strings.Repeat("word ", 790)))
 	if err := os.Symlink("good.go", filepath.Join(repo, "link.go")); err != nil {
 		t.Logf("no symlinks here: %v", err)
 	} else {
@@ -103,6 +108,11 @@ func TestFileRecordAccountsForEveryScannedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if !slices.ContainsFunc(a.Warnings(), func(w llmloop.AgentWarning) bool {
+		return w.File == "tight.go" && w.Type == "token_threshold_exceeded"
+	}) {
+		t.Error("tight.go was not selected, so this doesn't test what it means to")
+	}
 	record := a.FileRecord()
 	got := map[string]string{}
 	for _, file := range record.Files {
@@ -115,6 +125,43 @@ func TestFileRecordAccountsForEveryScannedFile(t *testing.T) {
 	}
 	if len(got) != len(want) || record.Complete {
 		t.Errorf("record = %+v, want %d files and an incomplete scan", record, len(want))
+	}
+}
+
+// A resumed scan reuses the results of files whose review fell short, and must
+// still say that it did, however often it is resumed.
+func TestResumedScanStaysUnfinished(t *testing.T) {
+	t.Setenv("OCR_HOME", t.TempDir())
+	repo := initTestRepo(t)
+	writeFile(t, repo, "good.go", []byte("package x\n"))
+	writeFile(t, repo, "late.go", []byte("package x\n"))
+	gitCommit(t, repo, "files")
+
+	tpl := makeTemplateWithFullScan()
+	tpl.MaxToolRequestTimes = 1
+	var resume *session.ResumeState
+	for run := range 3 {
+		comments := tool.NewCommentCollector()
+		client := &perFileClient{comments: comments, calls: map[string]int{}}
+		a := NewAgent(Args{
+			RepoDir: repo, Template: tpl, LLMClient: client, CommentCollector: comments, Tools: tool.NewRegistry(),
+			MainToolDefs:   []llm.ToolDef{{Type: "function", Function: llm.FunctionDef{Name: "task_done"}}},
+			MaxConcurrency: 1, SkipPlan: true, SkipDedup: true, SkipSummary: true, Resume: resume,
+		})
+		if _, err := a.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		record := a.FileRecord()
+		if record.Complete || record.Reviewed != 1 || record.Files[0].Path != "late.go" || record.Files[0].Reason != filerecord.ReasonLimitReached {
+			t.Errorf("run %d: record = %+v, want late.go cut off at its limit", run, record)
+		}
+		if run > 0 && len(client.calls) != 0 {
+			t.Errorf("run %d reviewed %v again", run, client.calls)
+		}
+		var err error
+		if resume, err = session.LoadResumeState(repo, a.SessionID()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

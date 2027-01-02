@@ -77,6 +77,7 @@ type resumeRecord struct {
 	SourceSessionID string             `json:"sourceSessionId"`
 	Error           string             `json:"error"`
 	Comments        []model.LlmComment `json:"comments"`
+	Unfinished      Unfinished         `json:"unfinished"`
 	RunManifest     *RunManifest       `json:"run_manifest"`
 }
 
@@ -177,6 +178,7 @@ func (s *ResumeState) applyResumeLine(line []byte) error {
 			NewPath:     rec.NewPath,
 			Fingerprint: rec.Fingerprint,
 			Comments:    copyLlmComments(rec.Comments),
+			Unfinished:  rec.Unfinished,
 		}
 	case "review_item_failed":
 		if rec.Fingerprint != "" {

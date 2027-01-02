@@ -4,6 +4,9 @@
 package agent
 
 import (
+	"slices"
+	"strings"
+
 	allowedext "github.com/alibaba/open-code-review/internal/config/allowlist"
 	"github.com/alibaba/open-code-review/internal/diff"
 	"github.com/alibaba/open-code-review/internal/llmloop"
@@ -46,10 +49,17 @@ func dispatchable(d model.Diff) bool {
 // resume reuse and provider failures are execution outcomes.
 func (a *Agent) selectFiles(diffs []model.Diff) []fileDecision {
 	limit := llmloop.PromptTokenLimit(a.args.Template.MaxTokens)
+	rulesChanged := false
+	if filter := a.args.FileFilter; filter != nil {
+		rulesChanged = slices.ContainsFunc(diffs, func(d model.Diff) bool { return changesOneOf(filter.RepositoryFiles, d) }) ||
+			slices.ContainsFunc(a.providerExcluded, func(f fileDecision) bool { return changesOneOf(filter.RepositoryFiles, f.Diff) })
+	}
 	decisions := make([]fileDecision, 0, len(diffs))
 	for _, d := range diffs {
 		dec := fileDecision{Diff: d, Reason: a.whyExcluded(d)}
 		switch {
+		case dec.Reason == ExcludeUserRule && rulesChanged && !d.IsDeleted && a.args.FileFilter.ExcludedByRepository(effectivePath(d)):
+			dec.Reason = model.ExcludeChangedRule
 		case dec.Reason != ExcludeNone:
 		case d.IsDeleted:
 			dec.Reason = ExcludeDeleted
@@ -61,6 +71,20 @@ func (a *Agent) selectFiles(diffs []model.Diff) []fileDecision {
 		decisions = append(decisions, dec)
 	}
 	return decisions
+}
+
+// isRuleFile reports whether d changes a file that this review takes its own
+// rules from.
+func (a *Agent) isRuleFile(d model.Diff) bool {
+	source, ok := a.args.SystemRule.(interface{ RepositoryFiles() []string })
+	return ok && changesOneOf(source.RepositoryFiles(), d)
+}
+
+func changesOneOf(files []string, d model.Diff) bool {
+	return slices.ContainsFunc(files, func(file string) bool {
+		// Some file systems find a file under any spelling of its name.
+		return strings.EqualFold(file, d.NewPath) || strings.EqualFold(file, d.OldPath)
+	})
 }
 
 // whyExcluded applies the static gates — binary, the built-in secret paths,

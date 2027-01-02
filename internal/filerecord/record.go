@@ -28,7 +28,9 @@ const (
 	CodeOnly State = "code_only"
 	// Missed files were examined by nothing.
 	Missed State = "missed"
-	// NotNeeded files have nothing to examine, or the user left them out.
+	// LeftOut files were kept out by the person who runs the review.
+	LeftOut State = "left_out"
+	// NotNeeded files have nothing to examine.
 	NotNeeded State = "not_needed"
 )
 
@@ -38,6 +40,7 @@ const (
 	ReasonReused       = "reused"
 	ReasonCutShort     = string(session.UnfinishedCutShort)
 	ReasonLimitReached = string(session.UnfinishedLimit)
+	ReasonReviewRules  = string(session.UnfinishedRules)
 	ReasonNotStarted   = "not_started"
 	ReasonWaived       = "waived"
 	ReasonUnreadable   = "unreadable"
@@ -64,6 +67,7 @@ type Record struct {
 	PartlyReviewed int    `json:"partly_reviewed"`
 	CodeOnly       int    `json:"code_only"`
 	Missed         int    `json:"missed"`
+	LeftOut        int    `json:"left_out"`
 	NotNeeded      int    `json:"not_needed"`
 	Files          []File `json:"files"`
 }
@@ -74,7 +78,8 @@ type meaning struct {
 }
 
 var exclusions = map[model.ExcludeReason]meaning{
-	model.ExcludeUserRule:          {NotNeeded, "left out by your own rules"},
+	model.ExcludeUserRule:          {LeftOut, "left out by your own rules"},
+	model.ExcludeChangedRule:       {Missed, "left out by a rule file that this change edits"},
 	model.ExcludeDeleted:           {NotNeeded, "deleted, so there is nothing left to read"},
 	model.ExcludeEmpty:             {NotNeeded, "empty file"},
 	model.ExcludeUnchanged:         {NotNeeded, "renamed or re-marked with no change inside"},
@@ -104,7 +109,8 @@ var reasons = map[string]meaning{
 	ReasonCutShort:     {PartlyReviewed, "the review stopped before it finished"},
 	ReasonLimitReached: {PartlyReviewed, "the review reached its limit and wrapped up early"},
 	ReasonNotStarted:   {Missed, "the run stopped before reaching it"},
-	ReasonWaived:       {NotNeeded, "waived"},
+	ReasonReviewRules:  {PartlyReviewed, "the review follows these rules, so check the edit to them yourself"},
+	ReasonWaived:       {LeftOut, "waived"},
 	ReasonUnreadable:   {Missed, "the file couldn't be read"},
 	ReasonNotRegular:   {NotNeeded, "a link or submodule, not a file of its own"},
 }
@@ -151,6 +157,8 @@ func New(files []File) *Record {
 			r.PartlyReviewed++
 		case CodeOnly:
 			r.CodeOnly++
+		case LeftOut:
+			r.LeftOut++
 		case NotNeeded:
 			r.NotNeeded++
 		default:
@@ -165,7 +173,7 @@ func New(files []File) *Record {
 }
 
 func rank(s State) int {
-	return slices.Index([]State{Missed, PartlyReviewed, CodeOnly, NotNeeded, Reviewed}, s)
+	return slices.Index([]State{Missed, PartlyReviewed, CodeOnly, LeftOut, NotNeeded, Reviewed}, s)
 }
 
 // NotCovered counts the files whose review is missing or unfinished.
@@ -202,8 +210,8 @@ func FromManifest(m *session.RunManifest) *Record {
 	return r
 }
 
-// Needed counts the files that had something to review.
-func (r *Record) Needed() int { return r.Total - r.NotNeeded }
+// Needed counts the files that should have been reviewed.
+func (r *Record) Needed() int { return r.Total - r.LeftOut - r.NotNeeded }
 
 // Counts is the one-line summary.
 func (r *Record) Counts() string {
@@ -215,6 +223,7 @@ func (r *Record) Counts() string {
 		{r.PartlyReviewed, "partly reviewed"},
 		{r.CodeOnly, "checked by code only"},
 		{r.Missed, "not reviewed"},
+		{r.LeftOut, "left out at your request"},
 		{r.NotNeeded, "with nothing to review"},
 	} {
 		if part.count > 0 {
@@ -222,6 +231,26 @@ func (r *Record) Counts() string {
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// LeftOutFiles names at most limit of the files that were left out on request.
+func (r *Record) LeftOutFiles(limit int) string {
+	var paths []string
+	for _, f := range r.Files {
+		if f.State == LeftOut {
+			paths = append(paths, f.Path)
+		}
+	}
+	return nameSome(paths, limit)
+}
+
+func nameSome(paths []string, limit int) string {
+	shown := paths[:min(limit, len(paths))]
+	names := strings.Join(shown, ", ")
+	if more := len(paths) - len(shown); more > 0 {
+		names += fmt.Sprintf(" and %d more", more)
+	}
+	return names
 }
 
 // Gaps explains the files that were not covered, one line per reason, naming
@@ -254,12 +283,7 @@ func (r *Record) Gaps(limit int) []string {
 	})
 	lines := make([]string, 0, len(groups))
 	for _, g := range groups {
-		shown := g.paths[:min(limit, len(g.paths))]
-		names := strings.Join(shown, ", ")
-		if more := len(g.paths) - len(shown); more > 0 {
-			names += fmt.Sprintf(" and %d more", more)
-		}
-		lines = append(lines, fmt.Sprintf("%s: %s", g.detail, names))
+		lines = append(lines, fmt.Sprintf("%s: %s", g.detail, nameSome(g.paths, limit)))
 	}
 	return lines
 }
@@ -278,6 +302,16 @@ func (t *Tracker) Set(f File) {
 		t.files = map[string]File{}
 	}
 	t.files[f.Path] = f
+}
+
+// Unfinished says why the review of path fell short, or nothing if it didn't.
+func (t *Tracker) Unfinished(path string) session.Unfinished {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if f := t.files[path]; f.State == PartlyReviewed {
+		return session.Unfinished(f.Reason)
+	}
+	return ""
 }
 
 // Record returns the record so far, or nil when nothing was tracked.

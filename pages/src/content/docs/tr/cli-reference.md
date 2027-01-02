@@ -126,7 +126,7 @@ Son rapor tek JSON nesnesidir. Boş `comments` tam kapsam anlamına gelmez. `sta
 | `comments[]` | `path`, `start_line`, `end_line`, `content` · isteğe bağlı: `severity`, `category`, `existing_code`, `suggestion_code` |
 | `summary` | `files_reviewed`, `comments`, `input_tokens`, `output_tokens`, `total_tokens`, `cache_read_tokens`, `cache_write_tokens`, `elapsed`, `budget_exceeded` |
 | `manifest.coverage` | `selected`, `completed`, `reused`, `failed`, `excluded`, `waived` |
-| `files` | `complete`, `total`, `reviewed`, `partly_reviewed`, `code_only`, `missed`, `not_needed`, `files[]` → `path`, `old_path`, `state`, `reason`, `detail` |
+| `files` | `complete`, `total`, `reviewed`, `partly_reviewed`, `code_only`, `missed`, `left_out`, `not_needed`, `files[]` → `path`, `old_path`, `state`, `reason`, `detail` |
 | `tool_calls` | `total`, `by_tool`, `failure`, `failure_by_tool`, `failure_details` |
 | `session_id`, `resume` | `--resume <session-id>` · `resumed_from`, `reused_files`, `rerun_files`, `previous_model`, `current_model` |
 | `llm`, `trace_id` | `llm.model`, `llm.provider` · OpenTelemetry |

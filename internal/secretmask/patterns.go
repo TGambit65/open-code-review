@@ -17,26 +17,31 @@ type tokenRule struct {
 	hint    string // lowercase substring every match contains; skips the regexp when absent
 	pattern *regexp.Regexp
 	check   func(string) bool
+	// named values have no shape of their own: only the text around them says
+	// that they are credentials.
+	named bool
 }
+
+const urlUser = `[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@'"` + "`" + `\\]*`
 
 var tokenRules = []tokenRule{
 	{kind: "aws-access-key", hint: "a", pattern: regexp.MustCompile(`\b((?:AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b`)},
-	{kind: "github-token", hint: "gh", pattern: regexp.MustCompile(`\b(gh[opsur]_[A-Za-z0-9]{36,255})\b`)},
-	{kind: "github-token", hint: "github_pat_", pattern: regexp.MustCompile(`\b(github_pat_[A-Za-z0-9_]{22,255})\b`)},
+	{kind: "github-token", hint: "gh", pattern: regexp.MustCompile(`\b(gh[opsur]_[A-Za-z0-9]{36,255})\b`), check: looksGenerated},
+	{kind: "github-token", hint: "github_pat_", pattern: regexp.MustCompile(`\b(github_pat_[A-Za-z0-9_]{22,255})\b`), check: looksGenerated},
 	{kind: "gitlab-token", hint: "glpat-", pattern: regexp.MustCompile(`\b(glpat-[A-Za-z0-9_.-]{20,})`)},
 	{kind: "slack-token", hint: "xox", pattern: regexp.MustCompile(`\b(xox[abceoprs]-[A-Za-z0-9-]{10,})`)},
 	{kind: "slack-token", hint: "xapp-", pattern: regexp.MustCompile(`\b(xapp-\d-[A-Za-z0-9-]{10,})`)},
-	{kind: "slack-webhook", hint: "hooks.slack.com", pattern: regexp.MustCompile(`hooks\.slack\.com/(?:services|workflows|triggers)/([A-Za-z0-9/]{20,})`)},
+	{kind: "slack-webhook", hint: "hooks.slack.com", pattern: regexp.MustCompile(`hooks\.slack\.com/(?:services|workflows|triggers)/([A-Za-z0-9/]{20,})`), named: true},
 	{kind: "stripe-key", hint: "k_", pattern: regexp.MustCompile(`\b((?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,})\b`)},
 	{kind: "webhook-secret", hint: "whsec_", pattern: regexp.MustCompile(`\b(whsec_[A-Za-z0-9+/=]{24,})`)},
 	{kind: "google-api-key", hint: "aiza", pattern: regexp.MustCompile(`\b(AIza[0-9A-Za-z_-]{35})`)},
 	{kind: "google-oauth", hint: "gocspx-", pattern: regexp.MustCompile(`\b(GOCSPX-[A-Za-z0-9_-]{20,})`)},
 	{kind: "google-oauth", hint: "ya29.", pattern: regexp.MustCompile(`\b(ya29\.[A-Za-z0-9_-]{20,})`)},
 	{kind: "api-key", hint: "sk-", pattern: regexp.MustCompile(`\b(sk-[A-Za-z0-9_-]{20,})`), check: looksRandom},
-	{kind: "api-key", hint: "xai-", pattern: regexp.MustCompile(`\b(xai-[A-Za-z0-9]{40,})\b`)},
-	{kind: "api-key", hint: "gsk_", pattern: regexp.MustCompile(`\b(gsk_[A-Za-z0-9]{40,})\b`)},
-	{kind: "api-key", hint: "hf_", pattern: regexp.MustCompile(`\b(hf_[A-Za-z0-9]{30,})\b`)},
-	{kind: "npm-token", hint: "npm_", pattern: regexp.MustCompile(`\b(npm_[A-Za-z0-9]{36})\b`)},
+	{kind: "api-key", hint: "xai-", pattern: regexp.MustCompile(`\b(xai-[A-Za-z0-9]{40,})\b`), check: looksGenerated},
+	{kind: "api-key", hint: "gsk_", pattern: regexp.MustCompile(`\b(gsk_[A-Za-z0-9]{40,})\b`), check: looksGenerated},
+	{kind: "api-key", hint: "hf_", pattern: regexp.MustCompile(`\b(hf_[A-Za-z0-9]{30,})\b`), check: looksGenerated},
+	{kind: "npm-token", hint: "npm_", pattern: regexp.MustCompile(`\b(npm_[A-Za-z0-9]{36})\b`), check: looksGenerated},
 	{kind: "pypi-token", hint: "pypi-", pattern: regexp.MustCompile(`\b(pypi-[A-Za-z0-9_-]{50,})`)},
 	{kind: "docker-token", hint: "dckr_pat_", pattern: regexp.MustCompile(`\b(dckr_pat_[A-Za-z0-9_-]{20,})`)},
 	{kind: "sendgrid-key", hint: "sg.", pattern: regexp.MustCompile(`\b(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})`)},
@@ -47,68 +52,129 @@ var tokenRules = []tokenRule{
 	{kind: "databricks-token", hint: "dapi", pattern: regexp.MustCompile(`\b(dapi[a-f0-9]{32})\b`)},
 	{kind: "telegram-token", hint: ":aa", pattern: regexp.MustCompile(`\b(\d{8,10}:AA[A-Za-z0-9_-]{33})`)},
 	{kind: "age-key", hint: "age-secret-key-", pattern: regexp.MustCompile(`\b(AGE-SECRET-KEY-1[0-9A-Z]{40,})\b`)},
-	{kind: "azure-key", hint: "key=", pattern: regexp.MustCompile(`(?i)\b(?:account|sharedaccess)key=([A-Za-z0-9+/]{40,}={0,2})`)},
+	{kind: "azure-key", hint: "key=", pattern: regexp.MustCompile(`(?i)\b(?:account|sharedaccess)key=([A-Za-z0-9+/]{40,}={0,2})`), named: true},
 	{kind: "jwt", hint: "eyj", pattern: regexp.MustCompile(`\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{10,})`)},
-	{kind: "authorization", hint: "bearer", pattern: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{16,})`), check: looksRandom},
-	{kind: "authorization", hint: "basic", pattern: regexp.MustCompile(`(?i)\bauthorization\b[^A-Za-z0-9]{1,8}basic\s+([A-Za-z0-9+/=]{8,})`)},
-	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s:/@'"` + "`" + `\\]*:([^\s/@'"` + "`" + `\\]{3,})@`), check: urlPassword},
+	{kind: "authorization", hint: "bearer", pattern: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{16,})`), check: looksRandom, named: true},
+	{kind: "authorization", hint: "basic", pattern: regexp.MustCompile(`(?i)\bauthorization\b[^A-Za-z0-9]{1,8}basic\s+([A-Za-z0-9+/=]{8,})`), named: true},
+	// A password can hold an @, and careless ones a slash.
+	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(urlUser + `:([^\s'"` + "`" + `\\<>/?#]{3,})@[A-Za-z0-9\[$]`), check: urlPassword, named: true},
+	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(urlUser + `:([^\s'"` + "`" + `\\<>@]{3,})@[A-Za-z0-9\[$]`), check: urlPassword, named: true},
+	{kind: "password", hint: "curl", pattern: regexp.MustCompile(`\bcurl\b[^\n]*?\s(?:-u|--user)[ =]*["']?[^\s:"']+:([^\s"'\\]{3,})`), check: urlPassword, named: true},
+	{kind: "password", hint: "identified", pattern: regexp.MustCompile(`(?i)\b(?:user|grant)\b[^\n]*?\bidentified\s+(?:with\s+\S+\s+)?by\s+\\*["']([^\s"'\\]{4,})`), check: urlPassword, named: true},
 }
 
-// secretName matches names whose value is a credential. The name has to end
-// there, give or take a plural or a number: "password" and "STRIPE_API_KEY_2"
-// hold one, "passwordField" and "token_count" do not.
-const secretName = `[A-Za-z0-9_.-]*?(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|` +
-	`(?:api|access|auth|client|encryption|master|private|secret|service|signing|shared|storage|webhook)[_-]?key|` +
-	`secret[_-]?key[_-]?base|connection[_-]?string)s?[_-]?\d{0,2}`
-
-// credentialWords holds a part of every name secretName can match.
-var credentialWords = []string{"passw", "passphrase", "pwd", "secret", "token", "credential", "key", "string"}
-
 var (
-	// quotedAssignment covers source code, JSON and YAML: name = "value",
-	// "name": "value", const name: string = 'value', name("value"). Backslashes
-	// before a quote appear when the text is itself inside a JSON string.
-	quotedAssignment = regexp.MustCompile(`(?i)\b(` + secretName + `)\\*["'` + "`" + `]?\]?(?:\s*:\s*[a-z][\w<>\[\]|. ]{0,40})?\s*(?::=|=>|==?|:|\()\s*(?:[a-z]{1,2})?\\*["'` + "`" + `]([^\s"'` + "`" + `\\]{6,512})\\*["'` + "`" + `]`)
-
-	// envAssignment covers unquoted KEY=value and key: value lines in env,
-	// properties, YAML and Dockerfile text. The leading part allows the prefixes
-	// that diffs and the file tools put in front of a line.
-	envAssignment = regexp.MustCompile(`(?i)^(?:\d+\|)?[+\- ]?[ \t]*(?:-[ \t]+)?(?:(?:export|env|arg|set)[ \t]+)?(` + secretName + `)([ \t]*[=:][ \t]*)([^\s"'` + "`" + `\\(){},;]{8,512})\s*$`)
-
 	pemBegin  = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)
 	pemEnd    = regexp.MustCompile(`-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----`)
 	pemChunk  = regexp.MustCompile(`[A-Za-z0-9+/=]{16,}`)
-	pemInLine = regexp.MustCompile(`(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)(.+?)(-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)`)
+	pemInLine = regexp.MustCompile(`(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)((?:[A-Za-z0-9+/= ]|\\+[nr])+)(-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)`)
+
+	// pemLine is a line that can stand between BEGIN and END: base64, a header
+	// of an encrypted key, or nothing. Group 1 is its margin, 2 the base64.
+	pemLine = regexp.MustCompile(`^(?:\d+\|)?[+\- ]?([ \t"'#*/]*)(?:([A-Za-z0-9+/]{2,76}={0,2})|(?:Proc-Type|DEK-Info|Version|Comment): [^(){};]*)?(?:\\n)?["']?[ \t+,;\\]*\r?\n?$`)
 
 	// keyBodyLine is one full line of a PEM body seen without its BEGIN line, as
 	// when a tool reads the middle of a file.
 	keyBodyLine = regexp.MustCompile(`(?m)^(?:\d+\|)?[+\- ]?[ \t"']*([A-Za-z0-9+/]{64}|[A-Za-z0-9+/]{70}|[A-Za-z0-9+/]{76})(?:\\n)?["']?[ \t+,;]*\r?$`)
 
-	// wordList is a name made of words, such as "s3_express_session_auth".
-	wordList = regexp.MustCompile(`^[A-Za-z]+\d{0,2}(?:[_\-.:/][A-Za-z]+\d{0,2})+$`)
-
 	dottedName = regexp.MustCompile(`^[A-Za-z_$][\w$]*(?:(?:\.|->|::)[A-Za-z_$][\w$]*)+$`)
+	identifier = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
+	variable   = regexp.MustCompile(`^(?:\$(?:[A-Z_][A-Z0-9_]*|[A-Za-z_]+|\d+)|[:@][A-Za-z_]+)$`)
+	bracketed  = regexp.MustCompile(`<[A-Za-z][\w -]*>|\{[A-Za-z_][\w.!:]*\}`)
+	// validation is a rule for a value, such as "string|min:8" or
+	// "bytes,1,opt,name=key", and no value.
+	validation = regexp.MustCompile(`^(?:\w+(?::[\w,]+)?(?:\|\w+(?::[\w,]+)?)+|\w+(?:,[\w.=]+)+)$`)
+	// expression is part of a regular expression.
+	expression = regexp.MustCompile(`^\^|\\[dwsS]|\[(?:\^|a-z|A-Z|0-9)|\{\d+,\d*\}`)
+	number     = regexp.MustCompile(`^[-+]?[\d.]+(?:[eE][-+]?\d+)?$`)
+	plainWord  = regexp.MustCompile(`^[A-Za-z]{1,20}$`)
+	// namePart is one part of a made-up name, such as "app", "state2" or "2024".
+	namePart = regexp.MustCompile(`^(?:[A-Za-z]{1,24}\d{0,3}|\d{1,4})$`)
 )
 
 var placeholderWords = []string{
 	"example", "changeme", "change-me", "change_me", "placeholder", "redacted", "masked_secret",
-	"your-", "your_", "yourpass", "xxxx", "****", "....", "<", "${", "{{", "$(", "#{", "%(", "%s", "%v", "{}",
+	"your-", "your_", "yourpass", "xxxx", "****", "....", "${", "{{", "$(", "#{", "%(", "%s", "%v", "{}", "`",
 }
 
-func notPlaceholder(value string) bool {
+// notValues are words that say something about a credential instead of being one.
+var notValues = map[string]bool{
+	"true": true, "false": true, "null": true, "none": true, "nil": true, "undefined": true, "required": true,
+	"optional": true, "string": true, "text": true, "hidden": true, "secret": true, "token": true, "prompt": true,
+	"password": true, "passwd": true, "passphrase": true, "unset": true, "empty": true, "default": true,
+}
+
+// stands reports whether value could be a credential at all, whatever its name.
+func stands(value string) bool {
 	lower := strings.ToLower(value)
 	for _, word := range placeholderWords {
 		if strings.Contains(lower, word) {
 			return false
 		}
 	}
-	return !strings.HasPrefix(value, "$") && !strings.HasPrefix(value, "%") && strings.Trim(value, value[:1]) != ""
+	return value != "" && !notValues[lower] && strings.Trim(value, value[:1]) != "" &&
+		!variable.MatchString(value) && !strings.HasPrefix(value, "%") && !bracketed.MatchString(value) &&
+		!strings.Contains(value, "://") && !strings.HasPrefix(lower, "arn:") &&
+		!validation.MatchString(value) && !expression.MatchString(value) && !isPath(value) && !isCode(value)
+}
+
+// isCode spots a value that runs over the end of its string or comment, as in
+// /* password: " */ run(x) /* " */. What it holds is for the reviewer to see.
+func isCode(value string) bool {
+	if strings.Contains(value, "*/") || strings.Contains(value, "/*") {
+		return true
+	}
+	return strings.ContainsAny(value, " \t\"'") && strings.ContainsAny(value, "(){}[];=|&")
+}
+
+// nameLike tells names made of words and short numbers, such as
+// "app_state_2024", "alt+shift+1" or "@app/settings:v1", from generated values.
+func nameLike(value string) bool {
+	if identifier.MatchString(value) && camelName(value) {
+		return true
+	}
+	parts := strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune("_-./:@+|~, ", r) })
+	words := 0
+	for _, part := range parts {
+		if !namePart.MatchString(part) && !camelName(part) {
+			return false
+		}
+		if unicode.IsLetter(rune(part[0])) {
+			words++
+		}
+	}
+	return words > 0 && (len(parts) > 1 || len(parts[0]) < len(value))
+}
+
+// camelName spots names such as "EncapsulationKey1024".
+func camelName(value string) bool {
+	words, letters := 0, 0
+	for _, word := range splitWords(value) {
+		switch {
+		case !isDigit(word[0]):
+			words++
+			letters += len(word)
+		case len(word) > 4:
+			return false
+		}
+	}
+	return words > 1 && letters >= 4*words && strings.ToLower(value) != value
+}
+
+func isPath(value string) bool {
+	trimmed := strings.TrimLeft(value, ".~")
+	if !strings.HasPrefix(trimmed, "/") {
+		return false
+	}
+	return nameLike(strings.NewReplacer("{", "", "}", "", "*", "", ":", "").Replace(trimmed))
 }
 
 type shape struct {
 	lower, upper, digit, symbol, nonASCII bool
 	entropy                               float64
 }
+
+func (s shape) letter() bool { return s.lower || s.upper }
 
 func shapeOf(value string) shape {
 	var s shape
@@ -126,7 +192,7 @@ func shapeOf(value string) shape {
 			s.upper = true
 		case r >= '0' && r <= '9':
 			s.digit = true
-		case !strings.ContainsRune("_-./:", r):
+		case !strings.ContainsRune("_-./: ", r):
 			s.symbol = true
 		}
 	}
@@ -139,55 +205,29 @@ func shapeOf(value string) shape {
 
 // looksRandom tells generated values from words and identifiers.
 func looksRandom(value string) bool {
-	if !notPlaceholder(value) {
+	if !stands(value) || nameLike(value) {
 		return false
 	}
 	s := shapeOf(value)
-	return s.digit && (s.lower || s.upper) && s.entropy >= 3.5
+	return s.digit && s.letter() && s.entropy >= 3.5
 }
 
-// secretValue judges a literal assigned to a name that says it is a credential.
-// Names ending in password hold human-made values, so words count there too.
-func secretValue(name, value string) bool {
-	if !notPlaceholder(value) || dottedName.MatchString(value) || strings.Contains(value, "://") {
-		return false
-	}
+// looksGenerated is for shapes that a long name could have too.
+func looksGenerated(value string) bool {
 	s := shapeOf(value)
-	if s.nonASCII {
-		return false
-	}
-	if lower := strings.ToLower(name); strings.Contains(lower, "pass") || strings.HasSuffix(lower, "pwd") {
-		if (s.digit || s.symbol) && (s.lower || s.upper) {
-			return true
-		}
-		return len(value) >= 8 && !strings.Contains(strings.ToLower(value), "pass") && !strings.ContainsAny(value, "-_./:")
-	}
-	if len(value) < 8 || wordList.MatchString(value) {
-		return false
-	}
-	if s.digit {
-		return (s.lower || s.upper) && s.entropy >= 2.5
-	}
-	return s.lower && s.upper && len(value) >= 20 && s.entropy >= 4 && !strings.ContainsAny(value, "_-./:")
+	return s.digit && s.letter() && s.entropy >= 3.5
 }
 
-// urlPassword skips the words documentation writes in user:password@host.
+// urlPassword skips the words documentation writes in user:password@host, and
+// the port and path of an address that has an @ further on.
 func urlPassword(value string) bool {
-	switch strings.ToLower(strings.Trim(value, "[]")) {
-	case "pass", "password", "passwd", "pwd", "pw", "token", "secret", "x-oauth-basic":
+	word := strings.ToLower(strings.Trim(value, "[]"))
+	switch word {
+	case "pass", "pwd", "pw", "x-oauth-basic":
 		return false
 	}
-	return notPlaceholder(value)
-}
-
-// envValue is stricter than secretValue unless the line is clearly an env-file
-// line, because unquoted text in source code is usually an expression.
-func envValue(name, separator, value string) bool {
-	if !secretValue(name, value) {
+	if port, _, hasPath := strings.Cut(value, "/"); hasPath && strings.Trim(port, "0123456789") == "" {
 		return false
 	}
-	if name == strings.ToUpper(name) && separator == "=" {
-		return true
-	}
-	return len(value) >= 16 && looksRandom(value) && !strings.ContainsAny(value, "[]")
+	return stands(word) && stands(value)
 }

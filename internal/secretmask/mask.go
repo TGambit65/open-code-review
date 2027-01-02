@@ -12,21 +12,20 @@
 package secretmask
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 )
 
 const (
-	// minSharedLen is the shortest value hidden wherever it turns up again, and
-	// minSharedWordLen the same for a value made of letters alone. Others are
-	// only hidden where a pattern found them: a local password such as
-	// "postgres" is also an ordinary word all over the code.
-	minSharedLen     = 8
-	minSharedWordLen = 20
+	// minSharedLen is the shortest named value that is hidden when it turns up
+	// again without its name.
+	minSharedLen = 16
+	maxValueLen  = 512
+	minKeyLine   = 40
 	// maxCachedBytes bounds the memory kept for already masked messages.
 	maxCachedBytes = 64 << 20
 )
@@ -38,12 +37,20 @@ type Masker struct {
 	mu       sync.Mutex
 	byValue  map[string]string
 	byHolder map[string]string
-	shared   []string // alternating value, placeholder; longest value first
-	replacer *strings.Replacer
+	shared   []sharedValue // longest first
 	version  int
 
 	cache      map[string]cached
 	cacheBytes int
+}
+
+// sharedValue is hidden wherever it stands, not only where a rule found it.
+type sharedValue struct {
+	value, holder string
+	// quoted values are only hidden again at the start of a string. Whoever
+	// writes the change decides what follows "password:", and could put a piece
+	// of their own code there to have it hidden from the reviewer as well.
+	quoted bool
 }
 
 type cached struct {
@@ -57,11 +64,53 @@ func New() *Masker {
 
 // Mask returns text with every recognized credential value replaced.
 func (m *Masker) Mask(text string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mask(text, source)
+}
+
+// MaskFile is Mask for text known to come from file.
+func (m *Masker) MaskFile(file, text string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.scan(text, filetypeOf(file))
+}
+
+// MaskQuote is MaskFile for a few lines quoted out of their context. It also
+// hides every value hidden so far, since the quote can lack the line that gave
+// the value away.
+func (m *Masker) MaskQuote(file, text string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	text = m.scan(text, filetypeOf(file))
+	values := make([]string, 0, len(m.byValue))
+	for value := range m.byValue {
+		values = append(values, value)
+	}
+	slices.SortFunc(values, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
+	for _, value := range values {
+		text = replaceWhole(text, value, m.byValue[value], false)
+	}
+	return text
+}
+
+// Hidden counts the different values hidden so far.
+func (m *Masker) Hidden() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.byValue)
+}
+
+func (m *Masker) known() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.version
+}
+
+func (m *Masker) mask(text string, kind filetype) string {
 	if len(text) < 6 {
 		return text
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	// A conversation is sent again in full on every round, so nearly every
 	// message has been masked before.
 	hit, seen := m.cache[text]
@@ -70,10 +119,10 @@ func (m *Masker) Mask(text string) string {
 	}
 	out := hit.text
 	if !seen {
-		out = m.scan(text)
+		out = m.scan(text, kind)
 	}
-	if m.replacer != nil {
-		out = m.replacer.Replace(out)
+	for _, s := range m.shared {
+		out = replaceWhole(out, s.value, s.holder, s.quoted)
 	}
 	if !seen {
 		if m.cacheBytes += len(text) + len(out); m.cacheBytes > maxCachedBytes {
@@ -82,6 +131,51 @@ func (m *Masker) Mask(text string) string {
 	}
 	m.cache[text] = cached{version: m.version, text: out}
 	return out
+}
+
+// replaceWhole replaces value where it is not part of a longer word. It leaves
+// placeholders alone, which a value such as "SECRET_1" would break.
+func replaceWhole(text, value, holder string, quoted bool) string {
+	if !strings.Contains(text, value) {
+		return text
+	}
+	var out strings.Builder
+	last := 0
+	for from := 0; ; {
+		at := strings.Index(text[from:], value)
+		if at < 0 {
+			break
+		}
+		at += from
+		end := at + len(value)
+		from = at + 1
+		switch {
+		case isWordByte(value[0]) && at > 0 && isWordByte(text[at-1]) && !escapedBefore(text, at),
+			isWordByte(value[len(value)-1]) && end < len(text) && isWordByte(text[end]),
+			quoted && (at == 0 || strings.IndexByte("\"'`", text[at-1]) < 0),
+			insidePlaceholder(text, at, end):
+			continue
+		}
+		out.WriteString(text[last:at])
+		out.WriteString(holder)
+		last, from = end, end
+	}
+	if last == 0 {
+		return text
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
+
+// escapedBefore reports whether the letter before at belongs to an escape such
+// as \n, as in a file that was put into JSON.
+func escapedBefore(text string, at int) bool {
+	return at >= 2 && text[at-2] == '\\' && strings.IndexByte("nrt", text[at-1]) >= 0
+}
+
+func insidePlaceholder(text string, start, end int) bool {
+	open := strings.LastIndex(text[max(0, start-64):start], "[MASKED_SECRET_")
+	return open >= 0 && !strings.Contains(text[max(0, start-64)+open:start], "]") && strings.Contains(text[end:min(len(text), end+64)], "]")
 }
 
 // Restore puts hidden values back into code quoted by the AI, so the quote can
@@ -110,22 +204,36 @@ func (m *Masker) hide(kind, value string) string {
 	holder := fmt.Sprintf("[MASKED_SECRET_%d:%s]", len(m.byValue)+1, kind)
 	m.byValue[value] = holder
 	m.byHolder[holder] = value
-	if len(value) >= minSharedWordLen || len(value) >= minSharedLen && strings.ContainsFunc(value, notLetter) {
-		// Longest first, so a value that contains another is replaced whole.
-		at := 0
-		for at < len(m.shared) && len(m.shared[at]) >= len(value) {
-			at += 2
-		}
-		m.shared = slices.Insert(m.shared, at, value, holder)
-		m.replacer = strings.NewReplacer(m.shared...)
+	return holder
+}
+
+// share has value hidden where it turns up again.
+func (m *Masker) share(value string, quoted bool) {
+	s := sharedValue{value: value, holder: m.byValue[value], quoted: quoted}
+	at, found := slices.BinarySearchFunc(m.shared, s, func(a, b sharedValue) int {
+		return cmp.Or(len(b.value)-len(a.value), strings.Compare(a.value, b.value))
+	})
+	if !found {
+		m.shared = slices.Insert(m.shared, at, s)
 		m.version++
+	}
+}
+
+// hideNamed hides a value that only the text around it marks as a credential.
+func (m *Masker) hideNamed(kind, value string) string {
+	value = unescapeHTML.Replace(value)
+	holder := m.hide(kind, value)
+	if len(value) >= minSharedLen && looksRandom(value) && !strings.ContainsAny(value, "(){}[];,<>\"' \\") {
+		m.share(value, true)
 	}
 	return holder
 }
 
-func notLetter(r rune) bool { return !unicode.IsLetter(r) }
+// unescapeHTML undoes what the JSON encoder does to these characters, so that a
+// value gets one placeholder in both forms.
+var unescapeHTML = strings.NewReplacer(`\u0026`, "&", `\u003c`, "<", `\u003e`, ">")
 
-func (m *Masker) scan(text string) string {
+func (m *Masker) scan(text string, kind filetype) string {
 	text = m.maskPrivateKeys(text)
 	lower := strings.ToLower(text)
 	for _, rule := range tokenRules {
@@ -133,74 +241,27 @@ func (m *Masker) scan(text string) string {
 			continue
 		}
 		text = replaceGroup(rule.pattern, text, 1, func(groups []string) (string, bool) {
-			if placeholder.MatchString(groups[0]) || rule.check != nil && !rule.check(groups[1]) {
+			if placeholder.MatchString(groups[1]) || rule.check != nil && !rule.check(groups[1]) {
 				return "", false
 			}
-			return m.hide(rule.kind, groups[1]), true
+			if rule.named {
+				return m.hideNamed(rule.kind, groups[1]), true
+			}
+			holder := m.hide(rule.kind, groups[1])
+			m.share(groups[1], false)
+			return holder, true
 		})
 	}
-	return m.maskAssignments(text)
-}
-
-// maskAssignments works line by line because the assignment patterns are slow
-// and few lines hold a name they could match.
-func (m *Masker) maskAssignments(text string) string {
-	var out strings.Builder
-	out.Grow(len(text))
-	for line := range strings.SplitAfterSeq(text, "\n") {
-		if !mentionsCredential(line) {
-			out.WriteString(line)
-			continue
-		}
-		line = replaceGroup(quotedAssignment, line, 2, func(groups []string) (string, bool) {
-			if !secretValue(groups[1], groups[2]) {
-				return "", false
-			}
-			return m.hide(kindOf(groups[1]), groups[2]), true
-		})
-		// Inside a JSON string, a whole file is one line with "\n" spelled out.
-		for part := range strings.SplitAfterSeq(line, `\n`) {
-			body, hasBreak := strings.CutSuffix(part, `\n`)
-			out.WriteString(replaceGroup(envAssignment, body, 3, func(groups []string) (string, bool) {
-				if !envValue(groups[1], groups[2], groups[3]) {
-					return "", false
-				}
-				return m.hide(kindOf(groups[1]), groups[3]), true
-			}))
-			if hasBreak {
-				out.WriteString(`\n`)
-			}
-		}
-	}
-	return out.String()
-}
-
-func mentionsCredential(line string) bool {
-	lower := strings.ToLower(line)
-	return slices.ContainsFunc(credentialWords, func(word string) bool { return strings.Contains(lower, word) })
+	return m.maskAssignments(text, kind)
 }
 
 func (m *Masker) maskPrivateKeys(text string) string {
-	hideChunk := func(chunk string) string { return m.hide("private-key", chunk) }
+	hideChunk := func(chunk string) string { return m.hideNamed("private-key", chunk) }
 	if strings.Contains(text, "PRIVATE KEY") {
 		text = replaceGroup(pemInLine, text, 2, func(groups []string) (string, bool) {
 			return pemChunk.ReplaceAllStringFunc(groups[2], hideChunk), true
 		})
-		var out strings.Builder
-		out.Grow(len(text))
-		inside := false
-		for line := range strings.SplitAfterSeq(text, "\n") {
-			switch {
-			case pemEnd.MatchString(line):
-				inside = false
-			case pemBegin.MatchString(line):
-				inside = true
-			case inside:
-				line = pemChunk.ReplaceAllStringFunc(line, hideChunk)
-			}
-			out.WriteString(line)
-		}
-		text = out.String()
+		text = maskKeyBlocks(text, hideChunk)
 	}
 	return replaceGroup(keyBodyLine, text, 1, func(groups []string) (string, bool) {
 		s := shapeOf(groups[1])
@@ -211,18 +272,31 @@ func (m *Masker) maskPrivateKeys(text string) string {
 	})
 }
 
-func kindOf(name string) string {
-	lower := strings.ToLower(name)
-	switch {
-	case strings.Contains(lower, "pass"), strings.HasSuffix(lower, "pwd"):
-		return "password"
-	case strings.Contains(lower, "token"):
-		return "token"
-	case strings.Contains(lower, "key"):
-		return "key"
-	default:
-		return "secret"
+// maskKeyBlocks hides the lines between BEGIN and END. Only lines that can
+// belong to a key count, and the first other line ends it, so that a BEGIN put
+// in a comment can't have the code below it hidden.
+func maskKeyBlocks(text string, hide func(string) string) string {
+	var out strings.Builder
+	out.Grow(len(text))
+	inside, margin := false, ""
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		if at := pemLine.FindStringSubmatchIndex(line); !inside || at == nil {
+			inside, margin = pemBegin.MatchString(line) && !pemEnd.MatchString(line), ""
+		} else if at[4] >= 0 {
+			body := line[at[4]:at[5]]
+			if len(body) >= minKeyLine {
+				margin = line[at[2]:at[3]] + "|"
+			} else if inside = false; margin != line[at[2]:at[3]]+"|" {
+				// Only the last line is short, and it looks like the others.
+				body = ""
+			}
+			if body != "" {
+				line = line[:at[4]] + hide(body) + line[at[5]:]
+			}
+		}
+		out.WriteString(line)
 	}
+	return out.String()
 }
 
 // replaceGroup rewrites one capture group of every match and leaves the rest of

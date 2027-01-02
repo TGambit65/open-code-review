@@ -92,6 +92,7 @@ func TestFromManifest(t *testing.T) {
 		Excluded: []session.ExcludedItem{
 			{Path: "README.md", ExcludeReason: model.ExcludeExtension},
 			{Path: "gone.go", ExcludeReason: model.ExcludeDeleted},
+			{Path: "ours.go", ExcludeReason: model.ExcludeUserRule},
 		},
 	}}
 	record := FromManifest(manifest)
@@ -100,19 +101,23 @@ func TestFromManifest(t *testing.T) {
 		{Path: "failed.go", State: Missed, Reason: "timeout", Detail: "the review ran out of time"},
 		{Path: "earlier_short.go", State: PartlyReviewed, Reason: "limit_reached", Detail: "the review reached its limit and wrapped up early"},
 		{Path: "short.go", State: PartlyReviewed, Reason: "cut_short", Detail: "the review stopped before it finished"},
+		{Path: "ours.go", State: LeftOut, Reason: "user_exclude", Detail: "left out by your own rules"},
+		{Path: "waived.go", State: LeftOut, Reason: "waived", Detail: "waived"},
 		{Path: "gone.go", State: NotNeeded, Reason: "deleted", Detail: "deleted, so there is nothing left to read"},
-		{Path: "waived.go", State: NotNeeded, Reason: "waived", Detail: "waived"},
 		{Path: "done.go", State: Reviewed},
 		{Path: "earlier.go", OldPath: "old.go", State: Reviewed, Reason: "reused", Detail: "covered by the earlier run that this one resumed"},
 	}
 	if !reflect.DeepEqual(record.Files, want) {
 		t.Errorf("files = %+v\nwant %+v", record.Files, want)
 	}
-	if record.Complete || record.Total != 8 || record.Needed() != 6 || record.NotCovered() != 4 {
+	if record.Complete || record.Total != 9 || record.Needed() != 6 || record.NotCovered() != 4 {
 		t.Errorf("record = %+v", record)
 	}
-	if got, want := record.Counts(), "2 reviewed, 2 partly reviewed, 2 not reviewed, 2 with nothing to review"; got != want {
+	if got, want := record.Counts(), "2 reviewed, 2 partly reviewed, 2 not reviewed, 2 left out at your request, 1 with nothing to review"; got != want {
 		t.Errorf("Counts() = %q, want %q", got, want)
+	}
+	if got := record.LeftOutFiles(1); got != "ours.go and 1 more" {
+		t.Errorf("LeftOutFiles(1) = %q", got)
 	}
 }
 

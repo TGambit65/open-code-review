@@ -4,6 +4,7 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -25,6 +26,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/reviewplan"
 	"github.com/alibaba/open-code-review/internal/reviewtask"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
@@ -691,20 +693,20 @@ func (a *Agent) recordBatchCheckpoints(
 	for _, checkpoint := range checkpoints {
 		fingerprint := a.scanItemFingerprint(checkpoint.item)
 		comments := finalCommentsByPath[checkpoint.item.Path]
+		sourceSessionID := ""
 		if checkpoint.reused {
 			comments = checkpoint.originalComments
-			sourceSessionID := ""
 			if a.args.Resume != nil {
 				sourceSessionID = a.args.Resume.SessionID
 			}
-			a.session.RecordReviewItemReused(checkpoint.item.Path, checkpoint.item.Path, checkpoint.item.Path,
-				fingerprint, sourceSessionID, comments)
-			continue
-		}
-		if dedupCheckpoints != nil {
+		} else if dedupCheckpoints != nil {
 			comments = dedupCheckpoints[checkpoint.item.Path]
 		}
-		a.session.RecordReviewItemDone(checkpoint.item.Path, checkpoint.item.Path, checkpoint.item.Path, fingerprint, comments)
+		path := checkpoint.item.Path
+		a.session.RecordScannedFile(session.ResumeItem{
+			FilePath: path, OldPath: path, NewPath: path, Fingerprint: fingerprint,
+			Comments: comments, Unfinished: a.files.Unfinished(path),
+		}, sourceSessionID)
 	}
 }
 
@@ -764,7 +766,7 @@ func (a *Agent) dispatchBatch(ctx context.Context, batchIdx int, batch []model.S
 				originalComments: item.Comments,
 			})
 			checkpointsMu.Unlock()
-			a.files.Set(filerecord.For(it.Path, filerecord.ReasonReused))
+			a.files.Set(filerecord.For(it.Path, cmp.Or(string(item.Unfinished), filerecord.ReasonReused)))
 			continue
 		}
 
@@ -1061,7 +1063,7 @@ func (a *Agent) maybeRunDedup(ctx context.Context, batchIdx, batchStart int) map
 		return nil
 	}
 
-	payload := buildDedupCommentsJSON(batchComments)
+	payload := buildDedupCommentsJSON(secretmask.HideQuotes(a.args.LLMClient, batchComments))
 	messages := make([]llm.Message, 0, len(dt.Messages))
 	for _, m := range dt.Messages {
 		content := strings.ReplaceAll(m.Content, "{{batch_comments}}", template.Inert(payload))

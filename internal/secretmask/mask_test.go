@@ -118,7 +118,7 @@ func TestMaskLeavesOrdinaryCodeAlone(t *testing.T) {
 
 func TestMaskRepeatsAndSharesPlaceholders(t *testing.T) {
 	m := New()
-	plain := "the value q9W8e7R6t5Y4u3I2o1P0 appears here first"
+	plain := `use("q9W8e7R6t5Y4u3I2o1P0")`
 	if got := m.Mask(plain); got != plain {
 		t.Fatalf("nothing marks this as a credential yet: %q", got)
 	}
@@ -126,7 +126,7 @@ func TestMaskRepeatsAndSharesPlaceholders(t *testing.T) {
 	if first != `api_key = "[MASKED_SECRET_1:key]"` {
 		t.Fatalf("first = %q", first)
 	}
-	if got := m.Mask(plain); got != "the value [MASKED_SECRET_1:key] appears here first" {
+	if got := m.Mask(plain); got != `use("[MASKED_SECRET_1:key]")` {
 		t.Errorf("a known value must be hidden everywhere, cached text included: %q", got)
 	}
 	if got := m.Mask(`auth_token = "zX9cV8bN7mA6sD5fG4hJ"`); !strings.Contains(got, "[MASKED_SECRET_2:token]") {
@@ -137,7 +137,7 @@ func TestMaskRepeatsAndSharesPlaceholders(t *testing.T) {
 	if strings.Contains(long, "extended") {
 		t.Errorf("long = %q", long)
 	}
-	if got := m.Mask("see q9W8e7R6t5Y4u3I2o1P0-extended-77"); strings.Contains(got, "extended") {
+	if got := m.Mask(`see "q9W8e7R6t5Y4u3I2o1P0-extended-77"`); strings.Contains(got, "extended") {
 		t.Errorf("the longer value must win: %q", got)
 	}
 }
@@ -225,6 +225,22 @@ func TestClientMasksEveryPartOfARequest(t *testing.T) {
 	}
 	if messages[0].ExtractText() != line || messages[1].ExtractText() != line+line || messages[2].ToolCalls[0].Function.Arguments != call.Function.Arguments {
 		t.Error("the caller's messages were changed")
+	}
+	early := []llm.Message{llm.NewTextMessage("user", `first "q9W8e7R6t5Y4u3I2o1P0"`), llm.NewTextMessage("user", `api_key = "q9W8e7R6t5Y4u3I2o1P0"`)}
+	if _, err := client.CompletionsWithCtx(context.Background(), llm.ChatRequest{Messages: early}); err != nil {
+		t.Fatal(err)
+	}
+	if text := inner.request.Messages[0].ExtractText(); text != `first "[MASKED_SECRET_2:key]"` {
+		t.Errorf("a value that a later message gives away was sent in an earlier one: %q", text)
+	}
+	if got := HideQuote(client, "a.py", line) + HideFile(client, "a.py", line); strings.Contains(got, "Tr0ub4dor") {
+		t.Errorf("hidden again = %q", got)
+	}
+	if got := HideQuote(inner, "a.py", line) + HideFile(inner, "a.py", line); got != line+line {
+		t.Errorf("hidden without masking = %q", got)
+	}
+	if Hidden(client) != 2 || Hidden(inner) != 0 {
+		t.Errorf("Hidden = %d and %d, want 2 and 0", Hidden(client), Hidden(inner))
 	}
 	quoted := `password = "[MASKED_SECRET_1:password]"`
 	if got := RestoreCode(client, quoted, line); got != line {

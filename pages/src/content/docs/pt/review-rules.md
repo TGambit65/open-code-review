@@ -44,6 +44,7 @@ Use `exclude` para ignorar arquivos. `include` não restringe a seleção: inclu
 | **`binary`** | Nada a fazer: arquivos binários não têm texto para revisar. |
 | **`secret_exclude`** | Nada a fazer: caminhos de credenciais como `.env`, `id_rsa` e `.netrc` nunca são revisáveis, mesmo quando incluídos. |
 | **`user_exclude`** | Remova o padrão da sua lista `exclude`. |
+| **`changed_rule`** | A alteração também edita o arquivo de regras que exclui este arquivo. Revise-o você mesmo ou passe o padrão com `--exclude` se quiser mesmo excluí-lo. |
 | **`unsupported_ext`** | Adicione a extensão à sua lista `include` para contornar a lista de permissões. |
 | **`default_path`** | O arquivo corresponde a uma exclusão padrão, como um teste ou código gerado. Adicione o caminho a `include`. |
 | **`provider_directory`** | Diretórios como `vendor/` e `node_modules/` na raiz do repositório são ignorados ao obter o diff, antes de avaliar `include`. |

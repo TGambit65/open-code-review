@@ -215,20 +215,20 @@ func (jw *jsonlWriter) WriteSessionStart(startTime time.Time) string {
 
 // WriteReviewItemDone writes a file-level resume checkpoint for a completed diff.
 func (jw *jsonlWriter) WriteReviewItemDone(filePath, oldPath, newPath, fingerprint string, comments []model.LlmComment) string {
-	return jw.writeReviewItemRecord("review_item_done", filePath, oldPath, newPath, fingerprint, "", "", comments)
+	return jw.writeReviewItemRecord("review_item_done", ResumeItem{FilePath: filePath, OldPath: oldPath, NewPath: newPath, Fingerprint: fingerprint, Comments: comments}, "", "")
 }
 
 // WriteReviewItemReused writes a checkpoint reused from a previous session.
 func (jw *jsonlWriter) WriteReviewItemReused(filePath, oldPath, newPath, fingerprint, sourceSessionID string, comments []model.LlmComment) string {
-	return jw.writeReviewItemRecord("review_item_reused", filePath, oldPath, newPath, fingerprint, sourceSessionID, "", comments)
+	return jw.writeReviewItemRecord("review_item_reused", ResumeItem{FilePath: filePath, OldPath: oldPath, NewPath: newPath, Fingerprint: fingerprint, Comments: comments}, sourceSessionID, "")
 }
 
 // WriteReviewItemFailed writes a file-level checkpoint for a failed diff.
 func (jw *jsonlWriter) WriteReviewItemFailed(filePath, oldPath, newPath, fingerprint, errorMsg string) string {
-	return jw.writeReviewItemRecord("review_item_failed", filePath, oldPath, newPath, fingerprint, "", errorMsg, nil)
+	return jw.writeReviewItemRecord("review_item_failed", ResumeItem{FilePath: filePath, OldPath: oldPath, NewPath: newPath, Fingerprint: fingerprint}, "", errorMsg)
 }
 
-func (jw *jsonlWriter) writeReviewItemRecord(recordType, filePath, oldPath, newPath, fingerprint, sourceSessionID, errorMsg string, comments []model.LlmComment) string {
+func (jw *jsonlWriter) writeReviewItemRecord(recordType string, item ResumeItem, sourceSessionID, errorMsg string) string {
 	uuid := generateUUID()
 
 	jw.mu.Lock()
@@ -239,14 +239,17 @@ func (jw *jsonlWriter) writeReviewItemRecord(recordType, filePath, oldPath, newP
 		"type":        recordType,
 		"sessionId":   jw.sessionID,
 		"timestamp":   time.Now().UTC().Format(time.RFC3339),
-		"filePath":    filePath,
-		"oldPath":     oldPath,
-		"newPath":     newPath,
-		"fingerprint": fingerprint,
+		"filePath":    item.FilePath,
+		"oldPath":     item.OldPath,
+		"newPath":     item.NewPath,
+		"fingerprint": item.Fingerprint,
 		"model":       jw.model,
 	}
-	if len(comments) > 0 {
-		rec["comments"] = comments
+	if len(item.Comments) > 0 {
+		rec["comments"] = item.Comments
+	}
+	if item.Unfinished != "" {
+		rec["unfinished"] = item.Unfinished
 	}
 	if sourceSessionID != "" {
 		rec["sourceSessionId"] = sourceSessionID

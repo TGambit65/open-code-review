@@ -421,7 +421,7 @@ func applyCLIExcludesFor(w io.Writer, goos string, cc *commonContext, patterns [
 	if cc.FileFilter == nil {
 		cc.FileFilter = &rules.FileFilter{}
 	}
-	cc.FileFilter.Exclude = append(cc.FileFilter.Exclude, patterns...)
+	cc.FileFilter.AddExcludes(patterns)
 }
 
 func loadToolDefs(names []string) ([]llm.ToolDef, error) {

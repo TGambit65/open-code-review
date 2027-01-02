@@ -32,6 +32,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/model"
 	"github.com/alibaba/open-code-review/internal/reviewplan"
 	"github.com/alibaba/open-code-review/internal/reviewtask"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 	"github.com/alibaba/open-code-review/internal/stdout"
 	"github.com/alibaba/open-code-review/internal/telemetry"
@@ -1364,7 +1365,15 @@ func (a *Agent) registerCoverage(diffs []model.Diff) error {
 			return err
 		}
 	}
-	return b.SealSelected()
+	if err := b.SealSelected(); err != nil {
+		return err
+	}
+	for _, d := range diffs {
+		if dispatchable(d) && a.isRuleFile(d) {
+			a.markUnfinished([]model.Diff{d}, session.UnfinishedRules)
+		}
+	}
+	return nil
 }
 
 // registerExclusions records selection exclusions, including deletions.
@@ -1458,7 +1467,7 @@ func (a *Agent) buildMainTaskMessages(rule, changeFiles, diffs, planResult, conf
 		"{{system_rule}}", rule,
 		"{{change_files}}", template.Inert(changeFiles),
 		"{{related_changes}}", template.Inert(related),
-		"{{diffs}}", template.Inert(diffs),
+		"{{diffs}}", diffs,
 		"{{requirement_background}}", template.Inert(a.args.Background),
 		"{{plan_guidance}}", template.Inert(planResult),
 		"{{confirmed_comments}}", confirmed,
@@ -1641,7 +1650,7 @@ func (a *Agent) executeGroupSubtask(ctx context.Context, g FileGroup) (bool, *su
 			roundPlan = ""
 		}
 
-		confirmedText := buildConfirmedCommentsBlock(confirmed)
+		confirmedText := buildConfirmedCommentsBlock(secretmask.HideQuotes(a.args.LLMClient, confirmed))
 		messages := a.buildMainTaskMessages(rule, changeFilesExcludingGroup, concatenatedDiffs, roundPlan, confirmedText, g.related)
 
 		// The generated plan can be larger than the remaining context. Preserve
@@ -1813,7 +1822,7 @@ func buildConcatenatedDiffs(diffs []model.Diff) string {
 		sb.WriteString("<file path=\"")
 		sb.WriteString(pathAttribute.Replace(d.NewPath))
 		sb.WriteString("\">\n")
-		sb.WriteString(d.Diff)
+		sb.WriteString(template.InertDiff(d.Diff))
 		sb.WriteString("\n</file>")
 		if i < len(diffs)-1 {
 			sb.WriteString("\n\n")
@@ -1897,7 +1906,7 @@ func (a *Agent) buildGroupPlanMessages(concatenatedDiffs, changeFiles, rule, rel
 		"{{system_rule}}", rule,
 		"{{change_files}}", template.Inert(changeFiles),
 		"{{related_changes}}", template.Inert(related),
-		"{{diffs}}", template.Inert(concatenatedDiffs),
+		"{{diffs}}", concatenatedDiffs,
 		"{{requirement_background}}", template.Inert(a.args.Background),
 		"{{plan_tools}}", formatToolDefs(a.args.PlanToolDefs),
 	)
@@ -2006,9 +2015,9 @@ func (a *Agent) executeGroupReviewFilter(ctx context.Context, g FileGroup, from 
 		candidateComments[i] = c.cm
 	}
 	replacer := strings.NewReplacer(
-		"{{path}}", groupKey,
-		"{{diff}}", template.Inert(buildConcatenatedDiffs(g.Diffs)),
-		"{{comments}}", buildGroupFilterCommentsJSON(candidateComments),
+		"{{path}}", template.Inert(groupKey),
+		"{{diff}}", buildConcatenatedDiffs(g.Diffs),
+		"{{comments}}", buildGroupFilterCommentsJSON(secretmask.HideQuotes(a.args.LLMClient, candidateComments)),
 	)
 	messages := make([]llm.Message, 0, len(ft.Messages))
 	for _, m := range ft.Messages {
@@ -2175,7 +2184,7 @@ func (a *Agent) logExclusions(decisions []fileDecision) {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — binary file\n", effectivePath(dec.Diff))
 		case ExcludeSecret:
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — matches a built-in secret path\n", effectivePath(dec.Diff))
-		case ExcludeUserRule, ExcludeExtension, ExcludeDefaultPath:
+		case ExcludeUserRule, model.ExcludeChangedRule, ExcludeExtension, ExcludeDefaultPath:
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — filtered by path/extension rules\n", effectivePath(dec.Diff))
 		case ExcludeUnchanged:
 			// Not a path/extension filter, so it stays out of that rollup.

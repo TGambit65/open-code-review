@@ -275,11 +275,13 @@ ocr exam run --reviewer ./ocr-old --out before
 ocr exam compare before after
 ```
 
-`ocr exam run` has `ocr review` review each question with your configured LLM, one at a time; flags after `--` are passed to every review. At a usage limit, or when two reviews in a row don't finish, it stops and keeps its answers. Run the same command again to go on. Until every question is answered, the report starts with `UNFINISHED`. `--limit` caps how many reviews one run starts, and `--repeat` asks every question several times, because an LLM's answers vary.
+`ocr exam run` has `ocr review` review each question with your configured LLM, one at a time; flags after `--` are passed to every review. At a usage limit, or when two reviews in a row don't finish, it stops and keeps its answers. Run the same command again to go on. Questions that failed come last, and the exam goes on only with the same questions, options, rules and LLM settings. Until every question is answered, the report starts with `UNFINISHED` and the command exits `1`. `--limit` caps how many reviews one run starts, and `--repeat` asks every question several times, because an LLM's answers vary.
 
-To measure a coding agent that follows the [delegation skill](../integrations/delegate/), run `ocr exam prepare --out <dir>`, have the agent follow the `INSTRUCTIONS.md` in that folder, then run `ocr exam grade <dir>`. Scores of `ocr review` and of an outside agent are never added up or compared.
+To measure a coding agent that follows the [delegation skill](../integrations/delegate/), run `ocr exam prepare --out <dir>`, give the agent only the `<dir>/work` folder and have it follow the `INSTRUCTIONS.md` there, then run `ocr exam grade <dir>`. Keep the question files where the agent can't read them: they hold the answers. Scores of `ocr review` and of an outside agent are never added up or compared.
 
-Grading uses no LLM. A finding counts when it points at the planted bug's lines and uses one of the words expected for that bug, so reviews must be written in English. A finding on the right lines without those words is listed as unclear for you to judge. Any other finding is a false alarm.
+Grading uses no LLM. A finding counts when it points at the planted bug's lines, or within three lines of them, and uses one of the words expected for that bug. Reviews must therefore be written in English. A finding on the right lines without those words is listed as unclear. Any other finding is a false alarm. Words can't tell a claim from its denial, so the report lists every finding it counted: read them before you trust a score.
+
+The report also says when the review of a file was cut short, and when a changed file was not read at all. Builds of OCR from before that record existed can't say so, and the report and `ocr exam compare` point that out.
 
 The questions that ship with OCR are public, so treat them as practice: a model may have seen them. Keep your own in a private folder. Each is a `.txtar` file with a JSON header and the files before and after the change:
 
@@ -296,7 +298,7 @@ func half(n, d int) int {
 }
 ```
 
-`kind` is `bug`, `clean` or `trick`. `text` must appear exactly once in the changed file, and `-- both/<path> --` adds a file the change leaves alone. A `fine` list, written like `at`, marks places where a remark is fair and not a false alarm. `ocr exam check --questions <dir>` tells you whether every file is sound.
+`kind` is `bug`, `clean` or `trick`. `text` must appear exactly once in the changed file. `words` match where a word starts, in any case, and `"a & b"` asks for both. None of them may appear in the code on the bug's lines, because any remark about that code could quote it. `-- both/<path> --` adds a file the change leaves alone. A `fine` list, written like `at`, marks places where a remark is fair and not a false alarm. `ocr exam check --questions <dir>` tells you whether every file is sound.
 
 ## `ocr config`
 

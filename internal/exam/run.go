@@ -4,15 +4,18 @@
 package exam
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -26,9 +29,12 @@ const (
 )
 
 const (
-	setupFile    = "exam.json"
-	answersDir   = "answers"
-	questionsDir = "questions"
+	setupFile = "exam.json"
+	lockFile  = "exam.lock"
+	// An outside reviewer sees these, so they don't speak of an exam.
+	workDir    = "work"
+	changesDir = "changes"
+	resultsDir = "results"
 )
 
 // failuresBeforeStop ends a run whose reviews keep failing. Two in a row mean a
@@ -42,21 +48,51 @@ type Setup struct {
 	// ReviewerDigest identifies the reviewing program's exact build.
 	ReviewerDigest string   `json:"reviewer_digest,omitempty"`
 	Args           []string `json:"args,omitempty"`
-	Repeat         int      `json:"repeat"`
-	// Questions maps each question's public name, such as "q01", to its digest.
+	// Settings are what the reviewer takes from its configuration, such as the
+	// model and the effort.
+	Settings map[string]string `json:"settings,omitempty"`
+	Repeat   int               `json:"repeat"`
+	// Questions maps each question's public name, such as "c01", to its digest.
 	Questions map[string]string `json:"questions"`
 }
 
-// NewSetup names the questions q01, q02 and so on, in order.
+// differences names what is not the same in other.
+func (s Setup) differences(other Setup) []string {
+	var names []string
+	for _, part := range []struct {
+		name string
+		same bool
+	}{
+		{"kind of exam", s.Mode == other.Mode},
+		{"reviewer", s.Reviewer == other.Reviewer && s.ReviewerDigest == other.ReviewerDigest},
+		{"options", slices.Equal(s.Args, other.Args)},
+		{"repeat", s.Repeat == other.Repeat},
+		{"questions", maps.Equal(s.Questions, other.Questions)},
+	} {
+		if !part.same {
+			names = append(names, part.name)
+		}
+	}
+	settings := maps.Clone(s.Settings)
+	maps.Copy(settings, other.Settings)
+	for _, name := range slices.Sorted(maps.Keys(settings)) {
+		if s.Settings[name] != other.Settings[name] {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// NewSetup names the questions c01, c02 and so on, in order.
 func NewSetup(mode Mode, questions []*Question, repeat int) Setup {
-	setup := Setup{Mode: mode, Repeat: max(repeat, 1), Questions: make(map[string]string, len(questions))}
+	setup := Setup{Mode: mode, Settings: map[string]string{}, Repeat: max(repeat, 1), Questions: make(map[string]string, len(questions))}
 	for i, q := range questions {
 		setup.Questions[publicName(i)] = q.Digest
 	}
 	return setup
 }
 
-func publicName(index int) string { return fmt.Sprintf("q%02d", index+1) }
+func publicName(index int) string { return fmt.Sprintf("c%02d", index+1) }
 
 // Answer is what the reviewer said about one question.
 type Answer struct {
@@ -64,10 +100,15 @@ type Answer struct {
 	// Problem is why the review didn't finish. Such an answer isn't graded.
 	Problem string `json:"problem,omitempty"`
 	// CutShort counts files whose review stopped early.
-	CutShort int     `json:"cut_short,omitempty"`
-	Model    string  `json:"model,omitempty"`
-	Tokens   int64   `json:"tokens,omitempty"`
-	Seconds  float64 `json:"seconds,omitempty"`
+	CutShort int `json:"cut_short,omitempty"`
+	// NotRead lists changed files that no AI looked at.
+	NotRead []string `json:"not_read,omitempty"`
+	// NoFileRecord means the reviewer doesn't say what it cut short or left out.
+	NoFileRecord bool   `json:"no_file_record,omitempty"`
+	Model        string `json:"model,omitempty"`
+	// Tokens and Seconds include earlier tries that failed.
+	Tokens  int64   `json:"tokens,omitempty"`
+	Seconds float64 `json:"seconds,omitempty"`
 }
 
 // Review has one question reviewed. dir is its repository.
@@ -85,7 +126,7 @@ func Open(dir string, setup Setup, questions []*Question) (*Exam, error) {
 	e := &Exam{dir: dir, setup: setup, questions: questions}
 	data, err := os.ReadFile(filepath.Join(dir, setupFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Join(dir, answersDir), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(e.work(), resultsDir), 0o755); err != nil {
 			return nil, err
 		}
 		return e, writeJSON(filepath.Join(dir, setupFile), setup)
@@ -93,12 +134,12 @@ func Open(dir string, setup Setup, questions []*Question) (*Exam, error) {
 	if err != nil {
 		return nil, err
 	}
-	want, err := json.MarshalIndent(setup, "", "  ")
-	if err != nil {
-		return nil, err
+	var started Setup
+	if err := json.Unmarshal(data, &started); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, setupFile), err)
 	}
-	if string(data) != string(want)+"\n" {
-		return nil, fmt.Errorf("%s holds an exam with other questions, options or another reviewer: choose another --out", dir)
+	if changed := started.differences(setup); len(changed) > 0 {
+		return nil, fmt.Errorf("%s holds an exam with another setup (%s): change it back to go on with that exam, or choose another --out", dir, strings.Join(changed, ", "))
 	}
 	return e, nil
 }
@@ -128,8 +169,14 @@ func Resume(dir string, questions []*Question) (*Exam, error) {
 	return e, nil
 }
 
-// Dir is where the exam is kept.
-func (e *Exam) Dir() string { return e.dir }
+// work is the folder the reviewer works in. An outside reviewer gets one of its
+// own, apart from the file that says this is an exam.
+func (e *Exam) work() string {
+	if e.setup.Mode == ModeDelegated {
+		return filepath.Join(e.dir, workDir)
+	}
+	return e.dir
+}
 
 type sitting struct {
 	index, attempt int
@@ -151,9 +198,12 @@ func (e *Exam) answerPath(s sitting) string {
 	if e.setup.Repeat > 1 {
 		name = fmt.Sprintf("%s-%d", name, s.attempt+1)
 	}
-	return filepath.Join(e.dir, answersDir, name+".json")
+	return filepath.Join(e.work(), resultsDir, name+".json")
 }
 
+// answer reads one answer, or returns nil when there is none. One that can't be
+// graded comes back with a problem: taken for silence, it would pass for a
+// review that found nothing.
 func (e *Exam) answer(s sitting) (*Answer, error) {
 	path := e.answerPath(s)
 	data, err := os.ReadFile(path)
@@ -163,16 +213,28 @@ func (e *Exam) answer(s sitting) (*Answer, error) {
 	if err != nil {
 		return nil, err
 	}
-	var answer Answer
-	if err := json.Unmarshal(data, &answer); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	answer := &Answer{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	err = decoder.Decode(answer)
+	switch {
+	case err != nil:
+	case decoder.More():
+		err = errors.New("text after the JSON object")
+	case answer.Problem == "" && answer.Comments == nil:
+		err = errors.New(`no "comments" list`)
+	case e.setup.Mode == ModeDelegated && slices.ContainsFunc(answer.Comments, func(f Finding) bool { return f.Path == "" || f.Content == "" }):
+		err = errors.New(`every comment needs a "path" and a "content"`)
 	}
-	return &answer, nil
+	if err != nil {
+		return &Answer{Problem: fmt.Sprintf("%s can't be graded: %v", filepath.Base(path), err)}, nil
+	}
+	return answer, nil
 }
 
 // repository returns the question's repository, building it on first use.
 func (e *Exam) repository(ctx context.Context, index int) (string, error) {
-	dir := filepath.Join(e.dir, questionsDir, publicName(index))
+	dir := filepath.Join(e.work(), changesDir, publicName(index))
 	if _, err := os.Stat(dir); err == nil {
 		return dir, nil
 	}
@@ -192,16 +254,16 @@ const InstructionsFile = "INSTRUCTIONS.md"
 
 const instructions = `# Code review
 
-Review every repository under ` + "`questions/`" + `, one at a time. In each, the change to
+Review every repository under ` + "`changes/`" + `, one at a time. In each, the change to
 review is the last commit: compare it with the commit before. If
-` + "`questions/<name>.request.txt`" + ` exists, it says what the change was asked to do.
+` + "`changes/<name>.request.txt`" + ` exists, it says what the change was asked to do.
 
 Use the open-code-review-delegate skill if you have it. Read only the repository
 you are reviewing. Report real problems in the change, and nothing when there are
 none.
 
-Write each result, in English, to ` + "`answers/<name>.json`" + `, for example
-` + "`answers/q01.json`" + `:
+Write each result, in English, to ` + "`results/<name>.json`" + `, for example
+` + "`results/c01.json`" + `, with these keys and no others:
 
     {"comments": [{"path": "src/app.js", "start_line": 12, "end_line": 14, "content": "What is wrong and why"}]}
 
@@ -209,20 +271,20 @@ Lines are those of the changed file. With no problems, write {"comments": []}.
 `
 
 // Prepare writes every question's repository, for a reviewer that works outside
-// this program.
-func (e *Exam) Prepare(ctx context.Context) error {
+// this program. It returns the folder to give that reviewer.
+func (e *Exam) Prepare(ctx context.Context) (string, error) {
 	for index, q := range e.questions {
 		dir, err := e.repository(ctx, index)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if q.Request != "" {
 			if err := os.WriteFile(dir+".request.txt", []byte(q.Request+"\n"), 0o644); err != nil {
-				return err
+				return "", err
 			}
 		}
 	}
-	return os.WriteFile(filepath.Join(e.dir, InstructionsFile), []byte(instructions), 0o644)
+	return e.work(), os.WriteFile(filepath.Join(e.work(), InstructionsFile), []byte(instructions), 0o644)
 }
 
 // Progress is called before each review.
@@ -231,21 +293,32 @@ type Progress func(done, total int, name string)
 // Run has the open questions reviewed, one at a time, at most limit of them
 // when limit is above zero. It returns why it stopped early, or "".
 func (e *Exam) Run(ctx context.Context, review Review, limit int, progress Progress) (string, error) {
+	unlock, err := lock(filepath.Join(e.dir, lockFile))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	all := e.sittings()
 	done, failures, reviewed := 0, 0, 0
-	var open []sitting
+	// Questions that failed before come last, so that one the AI service always
+	// refuses can't keep the others from their turn.
+	var open, failed []sitting
+	spent := map[sitting]Answer{}
 	for _, s := range all {
 		answer, err := e.answer(s)
-		if err != nil {
+		switch {
+		case err != nil:
 			return "", err
-		}
-		if answer != nil && answer.Problem == "" {
-			done++
-		} else {
+		case answer == nil:
 			open = append(open, s)
+		case answer.Problem != "":
+			failed = append(failed, s)
+			spent[s] = *answer
+		default:
+			done++
 		}
 	}
-	for _, s := range open {
+	for _, s := range append(open, failed...) {
 		if limit > 0 && reviewed == limit {
 			return fmt.Sprintf("reached the limit of %d question(s) for this run", limit), nil
 		}
@@ -263,9 +336,12 @@ func (e *Exam) Run(ctx context.Context, review Review, limit int, progress Progr
 		}
 		if err != nil {
 			answer.Problem = cmp.Or(err.Error(), "the review failed")
+		} else if answer.Comments == nil {
+			answer.Comments = []Finding{}
 		}
 		reviewed++
-		answer.Seconds = time.Since(start).Seconds()
+		answer.Seconds = spent[s].Seconds + time.Since(start).Seconds()
+		answer.Tokens += spent[s].Tokens
 		if err := writeJSON(e.answerPath(s), answer); err != nil {
 			return "", err
 		}
@@ -282,6 +358,20 @@ func (e *Exam) Run(ctx context.Context, review Review, limit int, progress Progr
 		}
 	}
 	return "", nil
+}
+
+// lock keeps a second run out of the same exam, where it would pay for the same
+// reviews again. The system drops the lock if this program dies.
+func lock(path string) (unlock func(), err error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if !tryLock(file) {
+		file.Close()
+		return nil, fmt.Errorf("another run is taking the exam in %s", filepath.Dir(path))
+	}
+	return func() { file.Close() }, nil
 }
 
 func writeJSON(path string, value any) error {
@@ -307,8 +397,12 @@ func (e *Exam) Report() (*Report, error) {
 		if err != nil {
 			return nil, err
 		}
+		if answer != nil {
+			r.Tokens += answer.Tokens
+			r.Seconds += answer.Seconds
+		}
 		if answer == nil || answer.Problem != "" {
-			result.Problem = "not answered yet"
+			result.Problem = notAsked
 			if answer != nil {
 				result.Problem = answer.Problem
 			}
@@ -316,7 +410,12 @@ func (e *Exam) Report() (*Report, error) {
 			continue
 		}
 		grade := q.GradeFindings(answer.Comments)
-		result.Answered, result.Grade = true, &grade
+		result.Answered, result.Grade, result.CutShort, result.NotRead = true, &grade, answer.CutShort, answer.NotRead
+		for _, bug := range q.Bugs {
+			if slices.Contains(grade.Missed, bug.ID) && slices.ContainsFunc(bug.At, func(a Anchor) bool { return slices.Contains(answer.NotRead, a.File) }) {
+				result.Unseen = append(result.Unseen, bug.ID)
+			}
+		}
 		r.add(result, *answer)
 	}
 	slices.Sort(r.Models)

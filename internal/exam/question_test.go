@@ -4,6 +4,7 @@
 package exam
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -61,6 +62,7 @@ func TestParseRefusesUnsoundQuestions(t *testing.T) {
 		"no bug id":         {replace(`"id": "zero"`, `"id": ""`), "id of its own"},
 		"no words":          {replace(`["zero"]`, `[]`), "words"},
 		"empty word":        {replace(`["zero"]`, `[""]`), "words"},
+		"word in the code":  {replace(`["zero"]`, `["zero", "N / D"]`), `"N / D" is in the code at a.go:4`},
 		"unknown file":      {replace(`"file": "a.go"`, `"file": "c.go"`), "not a file"},
 		"text not there":    {replace(`"return n / d"`, `"return d / n"`), "exactly once"},
 		"text twice":        {replace(`"return n / d"`, `"a"`), "exactly once"},
@@ -87,9 +89,23 @@ func TestLoadReportsEveryBrokenFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "a.txtar") || !strings.Contains(err.Error(), "b.txtar") {
 		t.Errorf("error = %v, want both broken files", err)
 	}
-	questions, err := Load(fstest.MapFS{"b.txtar": {Data: []byte(sample)}, "a.txtar": {Data: []byte(sample + "\n")}})
-	if err != nil || len(questions) != 2 || questions[0].ID != "a" {
-		t.Errorf("questions = %v, %v, want a then b", questions, err)
+}
+
+func TestLoadOrdersByContentAndNotByName(t *testing.T) {
+	folder := fstest.MapFS{}
+	for i, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		folder[name+Ext] = &fstest.MapFile{Data: []byte(sample + strings.Repeat("\n", i))}
+	}
+	questions, err := Load(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names, digests []string
+	for _, q := range questions {
+		names, digests = append(names, q.ID), append(digests, q.Digest)
+	}
+	if len(names) != 6 || slices.IsSorted(names) || !slices.IsSorted(digests) {
+		t.Errorf("order = %v", names)
 	}
 }
 

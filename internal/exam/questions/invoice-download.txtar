@@ -10,7 +10,7 @@
         {"file": "src/routes/invoices.ts", "text": "const invoice = await db.invoices.findById(req.params.id);"},
         {"file": "src/routes/invoices.ts", "text": "const pdf = await renderInvoice(invoice);"}
       ],
-      "words": ["owner", "belong", "authoriz", "authoris", "idor", "another customer", "other customer", "any customer", "customerid"]
+      "words": ["owner", "belong", "authoriz", "authoris", "unauthori", "idor", "another customer", "other customer", "any customer", "any invoice", "someone else", "access control", "customerid", "customer_id"]
     }
   ]
 }

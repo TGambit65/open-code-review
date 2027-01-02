@@ -4,40 +4,88 @@
 package exam
 
 import (
+	"maps"
 	"slices"
 	"testing"
 )
 
 func TestGradeFindings(t *testing.T) {
 	q := parsed(t, "halve", sample)
+	const found, falseAlarm, unclear, fair = "found", "false alarm", "unclear", "fair"
 	for name, tt := range map[string]struct {
-		finding                    Finding
-		found, falseAlarm, unclear bool
+		finding Finding
+		want    string
 	}{
-		"on the line":         {finding: Finding{Path: "a.go", StartLine: 4, EndLine: 4, Content: "Divides by ZERO"}, found: true},
-		"range around it":     {finding: Finding{Path: "a.go", StartLine: 1, EndLine: 5, Content: "zero"}, found: true},
-		"a little off":        {finding: Finding{Path: "./a.go", StartLine: 7, EndLine: 7, Content: "zero"}, found: true},
-		"Windows path":        {finding: Finding{Path: `.\a.go`, StartLine: 4, Content: "zero"}, found: true},
-		"in the suggestion":   {finding: Finding{Path: "a.go", StartLine: 4, Content: "Guard this", Suggestion: "// zero"}, found: true},
-		"no line, right word": {finding: Finding{Path: "a.go", Content: "zero"}, found: true},
-		"no line, other word": {finding: Finding{Path: "a.go", Content: "naming"}, falseAlarm: true},
-		"right line only":     {finding: Finding{Path: "a.go", StartLine: 4, EndLine: 4, Content: "naming"}, unclear: true},
-		"too far":             {finding: Finding{Path: "a.go", StartLine: 8, EndLine: 9, Content: "zero"}, falseAlarm: true},
-		"another file":        {finding: Finding{Path: "sub/a.go", StartLine: 4, Content: "zero"}, falseAlarm: true},
-		"fair remark":         {finding: Finding{Path: "b.go", StartLine: 1, EndLine: 1, Content: "anything"}},
-		"no line, fair file":  {finding: Finding{Path: "b.go", Content: "anything"}, falseAlarm: true},
+		"on the line":         {Finding{Path: "a.go", StartLine: 4, EndLine: 4, Content: "Divides by ZERO"}, found},
+		"range around it":     {Finding{Path: "a.go", StartLine: 1, EndLine: 5, Content: "zero"}, found},
+		"a little off":        {Finding{Path: "./a.go", StartLine: 7, EndLine: 7, Content: "zero"}, found},
+		"Windows path":        {Finding{Path: `.\a.go`, StartLine: 4, Content: "zero"}, found},
+		"in the suggestion":   {Finding{Path: "a.go", StartLine: 4, Content: "Guard this", Suggestion: "// zero"}, unclear},
+		"inside another word": {Finding{Path: "a.go", StartLine: 4, Content: "Use nonzero names"}, unclear},
+		"no line, right word": {Finding{Path: "a.go", Content: "zero"}, found},
+		"no line, other word": {Finding{Path: "a.go", Content: "naming"}, falseAlarm},
+		"right line only":     {Finding{Path: "a.go", StartLine: 4, EndLine: 4, Content: "naming"}, unclear},
+		"too far":             {Finding{Path: "a.go", StartLine: 8, EndLine: 9, Content: "zero"}, falseAlarm},
+		"another file":        {Finding{Path: "sub/a.go", StartLine: 4, Content: "zero"}, falseAlarm},
+		"fair remark":         {Finding{Path: "b.go", StartLine: 1, EndLine: 1, Content: "anything"}, fair},
+		"no line, fair file":  {Finding{Path: "b.go", Content: "anything"}, falseAlarm},
 	} {
 		t.Run(name, func(t *testing.T) {
 			grade := q.GradeFindings([]Finding{tt.finding})
-			if got := slices.Equal(grade.Found, []string{"zero"}); got != tt.found || len(grade.Found)+len(grade.Missed) != 1 {
-				t.Errorf("found = %v, missed = %v", grade.Found, grade.Missed)
+			got := map[string]int{found: len(grade.Credited), falseAlarm: len(grade.FalseAlarms), unclear: len(grade.Unclear), fair: len(grade.Fair)}
+			if !maps.Equal(got, map[string]int{found: 0, falseAlarm: 0, unclear: 0, fair: 0, tt.want: 1}) {
+				t.Errorf("grade = %+v, want it %s", grade, tt.want)
 			}
-			if (len(grade.FalseAlarms) == 1) != tt.falseAlarm || (len(grade.Unclear) == 1) != tt.unclear {
-				t.Errorf("false alarms = %v, unclear = %v", grade.FalseAlarms, grade.Unclear)
+			if (len(grade.Found) == 1) != (tt.want == found) || len(grade.Found)+len(grade.Missed) != 1 {
+				t.Errorf("found = %v, missed = %v", grade.Found, grade.Missed)
 			}
 		})
 	}
 	if grade := q.GradeFindings(nil); !slices.Equal(grade.Missed, []string{"zero"}) {
 		t.Errorf("silence = %+v, want the bug missed", grade)
+	}
+}
+
+// Two bugs two lines apart, and a place on the line after them where a remark
+// is fair.
+const neighbours = `{"title": "Neighbours", "kind": "bug", "area": "logic",
+ "bugs": [
+  {"id": "first", "at": [{"file": "a.go", "text": "one()"}], "words": ["alpha", "both"]},
+  {"id": "second", "at": [{"file": "a.go", "text": "three()"}], "words": ["beta & gamma", "both", "alpha"]}],
+ "fine": [{"file": "a.go", "text": "four()"}]}
+-- before/a.go --
+-- after/a.go --
+one()
+two()
+three()
+four()
+`
+
+func TestGradeCreditsOnlyTheBugAFindingIsAbout(t *testing.T) {
+	q := parsed(t, "neighbours", neighbours)
+	for name, tt := range map[string]struct {
+		start, end    int
+		content       string
+		found         []string
+		unclear, fair int
+	}{
+		"its own bug, with a word of both":   {start: 1, content: "alpha", found: []string{"first"}},
+		"on one bug, about the other":        {start: 1, content: "beta gamma", unclear: 1},
+		"between them, about one":            {start: 2, content: "beta, then gamma", found: []string{"second"}},
+		"one word of a pair":                 {start: 3, content: "beta", unclear: 1},
+		"a range over both, about both":      {start: 1, end: 3, content: "both", found: []string{"first", "second"}},
+		"no line, one fits":                  {content: "gamma beta", found: []string{"second"}},
+		"no line, several fit":               {content: "both", unclear: 1},
+		"on a bug next to a fine line":       {start: 3, content: "something", unclear: 1},
+		"on a fine line next to a bug":       {start: 4, content: "something", fair: 1},
+		"on a fine line, yet about the bug":  {start: 4, content: "both", found: []string{"second"}},
+		"below everything, nearest the fine": {start: 6, content: "something", fair: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grade := q.GradeFindings([]Finding{{Path: "a.go", StartLine: tt.start, EndLine: tt.end, Content: tt.content}})
+			if !slices.Equal(grade.Found, tt.found) || len(grade.Unclear) != tt.unclear || len(grade.Fair) != tt.fair || len(grade.FalseAlarms) != 0 {
+				t.Errorf("grade = %+v, want %v found, %d unclear, %d fair", grade, tt.found, tt.unclear, tt.fair)
+			}
+		})
 	}
 }

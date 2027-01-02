@@ -69,7 +69,9 @@ type Bug struct {
 	// At lists the lines where a finding about this bug can land.
 	At []Anchor `json:"at"`
 	// Words tell a finding about this bug from another remark on the same
-	// lines. One of them has to appear in it, in any case.
+	// lines. One of them has to appear in it, in any case; "a & b" stands for
+	// both together. None may appear in the lines themselves, which any remark
+	// on them can quote.
 	Words []string `json:"words"`
 }
 
@@ -95,7 +97,8 @@ func Practice() ([]*Question, error) {
 	return Load(dir)
 }
 
-// Load reads every question at the top of dir, sorted by ID.
+// Load reads every question at the top of dir. They come in the order of their
+// digests, because file names tend to group them by what they hide.
 func Load(dir fs.FS) ([]*Question, error) {
 	names, err := fs.Glob(dir, "*"+Ext)
 	if err != nil {
@@ -118,7 +121,7 @@ func Load(dir fs.FS) ([]*Question, error) {
 		}
 		questions = append(questions, question)
 	}
-	slices.SortFunc(questions, func(a, b *Question) int { return cmp.Compare(a.ID, b.ID) })
+	slices.SortFunc(questions, func(a, b *Question) int { return cmp.Compare(a.Digest, b.Digest) })
 	return questions, errors.Join(problems...)
 }
 
@@ -208,6 +211,12 @@ func (q *Question) validate() error {
 		}
 		if err := q.locate(bug.At); err != nil {
 			return fmt.Errorf("bug %q: %w", bug.ID, err)
+		}
+		for _, anchor := range bug.At {
+			code := strings.Split(q.after[anchor.File], "\n")[anchor.line-1]
+			if at := slices.IndexFunc(bug.Words, func(word string) bool { return mentions(code, []string{word}) }); at >= 0 {
+				return fmt.Errorf("bug %q: the word %q is in the code at %s:%d, so a remark about anything there would count", bug.ID, bug.Words[at], anchor.File, anchor.line)
+			}
 		}
 	}
 	return q.locate(q.Fine)

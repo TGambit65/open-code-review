@@ -10,7 +10,7 @@
       "at": [
         {"file": "web/pagination.js", "text": "return Math.floor(total / size);"}
       ],
-      "words": ["ceil", "last page", "partial", "remain", "round", "floor", "unreachable"]
+      "words": ["ceil", "last page", "partial page", "remaining items", "remainder", "round", "unreachable", "one page short", "one page too few", "leftover", "left over"]
     }
   ],
   "fine": [

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,8 +14,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/alibaba/open-code-review/internal/config/rules"
 	"github.com/alibaba/open-code-review/internal/exam"
+	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/ocrhome"
 	"github.com/spf13/cobra"
 )
@@ -47,7 +51,10 @@ var examRunCmd = &cobra.Command{
 
 Each question is one review by your configured AI. At a usage limit, or when two
 reviews in a row don't finish, the exam stops and keeps what it has: run the same
-command again to go on. Flags after -- are passed to every review.`,
+command again to go on. It goes on only with the same questions, options and AI
+settings. Flags after -- are passed to every review.
+
+An exam that isn't finished exits with an error, after printing the score so far.`,
 	Example: `  ocr exam run
   ocr exam run --questions ~/private-questions --repeat 3
   ocr exam run --reviewer ./ocr-old --out before
@@ -59,8 +66,9 @@ var examPrepareCmd = &cobra.Command{
 	Use:   "prepare --out <dir> [flags]",
 	Short: "Write the questions out for a reviewer that works outside ocr",
 	Long: `Write the questions out for a reviewer that works outside ocr, such as a
-coding agent that follows the delegation skill. The folder tells it what to do
-and holds no answers. Score it with "ocr exam grade".`,
+coding agent that follows the delegation skill. Give it only the "work" folder,
+which tells it what to do and holds no answers. Keep the question files out of
+its reach. Score it with "ocr exam grade".`,
 	Example: `  ocr exam prepare --out exam-agent --reviewer "my agent"`,
 	Args:    cobra.NoArgs,
 	RunE:    func(cmd *cobra.Command, args []string) error { return prepareExam(cmd, examPrepareOpts) },
@@ -153,6 +161,9 @@ func runExam(cmd *cobra.Command, opts examOptions, reviewArgs []string) error {
 	if setup.Reviewer, setup.ReviewerDigest, err = program.Identify(ctx); err != nil {
 		return err
 	}
+	if setup.Settings, err = examSettings(ctx, reviewArgs); err != nil {
+		return err
+	}
 	if opts.out, err = examFolder(opts.out, setup); err != nil {
 		return err
 	}
@@ -168,13 +179,89 @@ func runExam(cmd *cobra.Command, opts examOptions, reviewArgs []string) error {
 	if err != nil {
 		return err
 	}
-	if err := printExamReport(cmd, sitting, opts.format); err != nil {
-		return err
-	}
-	if stopped != "" {
+	err = printExamReport(cmd, sitting, opts.format)
+	if stopped != "" && (err == nil || errors.Is(err, errExamUnfinished)) {
 		fmt.Fprintf(stderr, "[ocr] stopped early: %s\n[ocr] run the same command again to go on\n", stopped)
 	}
-	return nil
+	return err
+}
+
+// errExamUnfinished keeps a script from taking part of a score for all of it.
+var errExamUnfinished = errors.New("the exam isn't finished, so this result covers only part of it")
+
+// examSettings returns what a review takes from the user's configuration. An
+// exam that went on after one of these changed would mix two reviewers.
+func examSettings(ctx context.Context, reviewArgs []string) (map[string]string, error) {
+	// The reviewer can be another build, so flags this one doesn't know pass.
+	var opts reviewOptions
+	flags := &cobra.Command{FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true}}
+	registerReviewFlags(flags, &opts)
+	if err := flags.ParseFlags(reviewArgs); err != nil {
+		return nil, fmt.Errorf("flags for the review: %w", err)
+	}
+	path, err := defaultConfigPath()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := LoadAppConfig(path)
+	if err != nil {
+		return nil, fmt.Errorf("load app config: %w", err)
+	}
+	if cfg == nil {
+		cfg = &Config{}
+	}
+	language := cmp.Or(configuredLanguage(cfg), "English")
+	if !isEnglish(language) {
+		return nil, fmt.Errorf("an exam is graded by looking for English words, but ocr is set to answer in %s: run \"ocr config set language English\" for the exam", language)
+	}
+	effort, err := resolveEffort(cfg, opts.effort)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := llm.ResolveEndpointWithOptions(path, llm.ResolveOptions{Provider: opts.provider, Model: opts.model, Context: ctx})
+	if err != nil {
+		return nil, fmt.Errorf("resolve LLM endpoint: %w", err)
+	}
+	resolver, filter, err := rules.NewResolver("", opts.rulePath, rules.ResolverOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var layers []string
+	if canonical, ok := resolver.(interface{ CanonicalConfig() []string }); ok {
+		layers = canonical.CanonicalConfig()
+	}
+	ruleSet, err := digestOf(layers, filter)
+	if err != nil {
+		return nil, err
+	}
+	servers := map[string]MCPServerConfig{}
+	for name, server := range cfg.MCPServers {
+		// These hold credentials, which can change without changing the review.
+		server.Env, server.Headers = nil, nil
+		servers[name] = server
+	}
+	other, err := digestOf(sanitizeEndpointHost(endpoint.URL), endpoint.Protocol, endpoint.ExtraBody, cfg.MaxTokens, servers)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{
+		"provider": endpoint.Provider, "model": endpoint.Model, "effort": string(effort), "language": language,
+		"rules": ruleSet, "other AI settings": other,
+	}, nil
+}
+
+func isEnglish(language string) bool {
+	language = strings.ToLower(strings.TrimSpace(language))
+	return language == "en" || strings.HasPrefix(language, "en-") || strings.HasPrefix(language, "en_") || strings.Contains(language, "english")
+}
+
+func digestOf(values ...any) (string, error) {
+	data, err := json.Marshal(values)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])[:12], nil
 }
 
 // examFolder gives every setup its own folder, so the same command picks up its
@@ -187,12 +274,11 @@ func examFolder(out string, setup exam.Setup) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(setup)
+	name, err := digestOf(setup)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return filepath.Join(home, "exams", hex.EncodeToString(sum[:])[:12]), nil
+	return filepath.Join(home, "exams", name), nil
 }
 
 func printExamReport(cmd *cobra.Command, sitting *exam.Exam, format string) error {
@@ -200,10 +286,19 @@ func printExamReport(cmd *cobra.Command, sitting *exam.Exam, format string) erro
 	if err != nil {
 		return err
 	}
+	return printExamResult(cmd, format, report, report.Text(), report.Complete)
+}
+
+func printExamResult(cmd *cobra.Command, format string, result any, text string, complete bool) error {
+	var err error
 	if format == "json" {
-		return writeChecksJSON(cmd.OutOrStdout(), report)
+		err = writeChecksJSON(cmd.OutOrStdout(), result)
+	} else {
+		_, err = fmt.Fprint(cmd.OutOrStdout(), sanitizeTerminal(text))
 	}
-	_, err = fmt.Fprint(cmd.OutOrStdout(), sanitizeTerminal(report.Text()))
+	if err == nil && !complete {
+		err = errExamUnfinished
+	}
 	return err
 }
 
@@ -222,11 +317,12 @@ func prepareExam(cmd *cobra.Command, opts examOptions) error {
 	if err != nil {
 		return err
 	}
-	if err := sitting.Prepare(context.WithoutCancel(cmd.Context())); err != nil {
+	work, err := sitting.Prepare(cmd.Context())
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Wrote %d question(s) to %s\nTell the reviewer to follow %s, then run: ocr exam grade %s\n",
-		len(questions), out, filepath.Join(out, exam.InstructionsFile), opts.out)
+	fmt.Fprintf(cmd.OutOrStdout(), "Wrote %d question(s) to %s\nGive the reviewer only that folder and tell it to follow %s in it, then run: ocr exam grade %s\n",
+		len(questions), work, exam.InstructionsFile, opts.out)
 	return nil
 }
 
@@ -267,11 +363,7 @@ func compareExams(cmd *cobra.Command, opts examOptions, before, after string) er
 	if err != nil {
 		return err
 	}
-	if opts.format == "json" {
-		return writeChecksJSON(cmd.OutOrStdout(), comparison)
-	}
-	_, err = fmt.Fprint(cmd.OutOrStdout(), sanitizeTerminal(comparison.Text()))
-	return err
+	return printExamResult(cmd, opts.format, comparison, comparison.Text(), comparison.Complete)
 }
 
 func checkExam(cmd *cobra.Command, opts examOptions) error {
@@ -279,6 +371,7 @@ func checkExam(cmd *cobra.Command, opts examOptions) error {
 	if err != nil {
 		return err
 	}
+	slices.SortFunc(questions, func(a, b *exam.Question) int { return cmp.Compare(a.ID, b.ID) })
 	bugs := 0
 	for _, q := range questions {
 		bugs += len(q.Bugs)

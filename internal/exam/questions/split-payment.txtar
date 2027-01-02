@@ -10,7 +10,7 @@
         {"file": "billing/split.py", "text": "share = total_cents // people"},
         {"file": "billing/split.py", "text": "return [share] * people"}
       ],
-      "words": ["remainder", "add up", "lost", "lose", "cent", "sum", "round"]
+      "words": ["remainder", "add up", "adds up", "lost", "lose", "leftover", "left over", "missing cent", "odd cent", "a cent", "cent short", "cents short", "round", "divisible", "evenly", "sum & less", "sum & total"]
     }
   ]
 }

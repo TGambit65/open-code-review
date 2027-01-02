@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,21 +60,22 @@ func examCommand(t *testing.T, args ...string) (stdout, stderr string, err error
 
 func TestExamRunStopsGoesOnAndReports(t *testing.T) {
 	ai := newFakeLLM()
-	ai.hardFail["a.go"], ai.hardFail["b.go"] = true, true
+	ai.hardFail["a.go"], ai.hardFail["b.go"], ai.hardFail["c.go"] = true, true, true
 	startFakeLLM(t, ai)
 	t.Setenv(testAsProgramEnv, "1")
 	t.Setenv("OCR_HOME", t.TempDir())
 	questions := examQuestionFolder(t)
 
 	stdout, stderr, err := examCommand(t, "run", "--questions", questions, "--", "--effort", "low")
-	if err != nil {
-		t.Fatalf("%v\n%s", err, stderr)
+	if !errors.Is(err, errExamUnfinished) {
+		t.Fatalf("error = %v, want the exam called unfinished\n%s", err, stderr)
 	}
 	if !strings.HasPrefix(stdout, "UNFINISHED: 0 of 3") || !strings.Contains(stderr, "2 reviews in a row didn't finish") || !strings.Contains(stderr, "HTTP 402") {
 		t.Errorf("stdout:\n%s\nstderr:\n%s", stdout, stderr)
 	}
-	if got := ai.attemptCounts()["c.go"]; got != 0 {
-		t.Errorf("the third question was reviewed after two failures: %d requests", got)
+	counts := ai.attemptCounts()
+	if reviewed := len(slices.DeleteFunc([]string{"a.go", "b.go", "c.go"}, func(file string) bool { return counts[file] == 0 })); reviewed != 2 {
+		t.Errorf("requests = %v, want none for a third question after two failures", counts)
 	}
 
 	ai.mu.Lock()
@@ -87,11 +90,79 @@ func TestExamRunStopsGoesOnAndReports(t *testing.T) {
 		t.Fatalf("%v\n%s", err, stdout)
 	}
 	if !report.Complete || report.Questions != 3 || report.Bugs != (exam.Tally{Planted: 3}) || report.Tokens == 0 ||
-		len(report.Models) != 1 || report.Models[0] != "claude-test" || report.Setup.ReviewerDigest == "" {
+		len(report.Models) != 1 || report.Models[0] != "claude-test" || report.Setup.ReviewerDigest == "" ||
+		report.Setup.Settings["model"] != "claude-test" || report.Setup.Settings["effort"] != "low" || report.NotRead != 0 || report.NoFileRecord {
 		t.Errorf("report = %+v", report)
 	}
 	if strings.Contains(stderr, "stopped early") {
 		t.Errorf("a finished exam says it stopped: %s", stderr)
+	}
+}
+
+func TestExamRunGoesOnOnlyWithTheSameSettings(t *testing.T) {
+	ai := newFakeLLM()
+	startFakeLLM(t, ai)
+	t.Setenv(testAsProgramEnv, "1")
+	home, out := t.TempDir(), t.TempDir()
+	t.Setenv("OCR_HOME", home)
+	questions := examQuestionFolder(t)
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) error {
+		_, _, err := examCommand(t, append([]string{"run", "--questions", questions, "--out", out, "--limit", "1"}, args...)...)
+		return err
+	}
+	if err := run(); !errors.Is(err, errExamUnfinished) {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]struct {
+		file, text, want string
+	}{
+		"effort":   {"config.json", `{"effort": "high"}`, "(effort)"},
+		"tokens":   {"config.json", `{"max_tokens": 5000}`, "(other AI settings)"},
+		"rules":    {"rule.json", `{"rules": [{"path": "**/*.go", "rule": "Look for typos."}]}`, "(rules)"},
+		"language": {"config.json", `{"language": "Chinese"}`, "English words"},
+		"broken":   {"config.json", `{`, "config"},
+	} {
+		write(change.file, change.text)
+		if err := run(); err == nil || !strings.Contains(err.Error(), change.want) {
+			t.Errorf("%s: error = %v, want one about %q", name, err, change.want)
+		}
+		if err := os.Remove(filepath.Join(home, change.file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("OCR_LLM_MODEL", "another")
+	if err := run(); err == nil || !strings.Contains(err.Error(), "(model)") {
+		t.Errorf("error = %v, want the changed model named", err)
+	}
+	t.Setenv("OCR_LLM_MODEL", "claude-test")
+	write("config.json", `{"language": "en-GB", "mcp_servers": {}}`)
+	if err := run("--", "--a-flag-of-another-build"); err == nil || !strings.Contains(err.Error(), "options") {
+		t.Errorf("error = %v, want the other options named", err)
+	}
+}
+
+func TestExamSettingsNameBadFlags(t *testing.T) {
+	startFakeLLM(t, newFakeLLM())
+	t.Setenv("OCR_HOME", t.TempDir())
+	for want, args := range map[string][]string{
+		"flags for the review": {"--timeout", "soon"},
+		"effort":               {"--effort", "huge"},
+		"rule file":            {"--rule", filepath.Join(t.TempDir(), "none.json")},
+		"provider":             {"--provider", "nobody"},
+	} {
+		if _, err := examSettings(t.Context(), args); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: error = %v, want one about %q", args, err, want)
+		}
+	}
+	for language, want := range map[string]bool{"English": true, "en": true, "en-US": true, "British English": true, "Chinese": false, "Bengali": false} {
+		if isEnglish(language) != want {
+			t.Errorf("isEnglish(%q) = %v", language, !want)
+		}
 	}
 }
 
@@ -129,12 +200,16 @@ func TestExamWithAnOutsideReviewer(t *testing.T) {
 		if err != nil || !strings.Contains(stdout, "Wrote 3 question(s)") {
 			t.Fatalf("%v\n%s", err, stdout)
 		}
-		for _, name := range []string{"q01", "q02", "q03"} {
+		if _, _, err := examCommand(t, "grade", out, "--questions", questions); !errors.Is(err, errExamUnfinished) {
+			t.Errorf("grade without answers: error = %v", err)
+		}
+		for _, name := range []string{"c01", "c02", "c03"} {
 			answer := `{"comments": []}`
-			if out == after && name == "q01" {
+			// The numbers don't follow the names, so look for the file.
+			if _, err := os.Stat(filepath.Join(out, "work", "changes", name, "a.go")); err == nil && out == after {
 				answer = `{"comments": [{"path": "a.go", "start_line": 5, "end_line": 5, "content": "Divides by zero"}]}`
 			}
-			if err := os.WriteFile(filepath.Join(out, "answers", name+".json"), []byte(answer), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(out, "work", "results", name+".json"), []byte(answer), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}

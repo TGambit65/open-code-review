@@ -41,7 +41,7 @@ func gitOutput(t *testing.T, dir string, args ...string) string {
 
 func TestBuildHidesTheAnswer(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "elsewhere"))
-	dir := filepath.Join(t.TempDir(), "q01")
+	dir := filepath.Join(t.TempDir(), "c01")
 	text := strings.Replace(sample, "-- before/a.go --", "-- before/old/gone.go --\npackage old\n-- before/a.go --", 1)
 	if err := parsed(t, "divide-by-zero", text+"-- after/.gitignore --\n*.go\n").Build(t.Context(), dir); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestExamStopsGoesOnAndScores(t *testing.T) {
 				t.Errorf("no repository for %s: %v", q.ID, err)
 			}
 			if len(order) == limitAt {
-				return Answer{}, fmt.Errorf("%w (HTTP 429)", ErrLimited)
+				return Answer{Tokens: 5}, fmt.Errorf("%w (HTTP 429)", ErrLimited)
 			}
 			return answers[q.ID], nil
 		}
@@ -104,10 +104,10 @@ func TestExamStopsGoesOnAndScores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Complete || report.Answered != 1 || report.Questions != 6 {
-		t.Errorf("report = %+v, want 1 of 6 answered", report)
+	if report.Complete || report.Answered != 1 || report.Questions != 6 || report.Tokens != 15 {
+		t.Errorf("report = %+v, want 1 of 6 answered and the failed try's cost", report)
 	}
-	if text := report.Text(); !strings.HasPrefix(text, "UNFINISHED: 1 of 6") || !strings.Contains(text, "usage limit was reached (HTTP 429)") || !strings.Contains(text, "not answered yet") {
+	if text := report.Text(); !strings.HasPrefix(text, "UNFINISHED: 1 of 6") || !strings.Contains(text, "No answer\n  c02 Tidy: the AI service's usage limit was reached (HTTP 429)") || strings.Contains(text, "c03") {
 		t.Errorf("text doesn't say the exam is unfinished:\n%s", text)
 	}
 
@@ -124,10 +124,10 @@ func TestExamStopsGoesOnAndScores(t *testing.T) {
 	}); err != nil || stopped != "" {
 		t.Fatalf("stopped = %q, %v, want the end", stopped, err)
 	}
-	if want := []string{"a", "b", "b", "c", "a", "b", "c"}; !slices.Equal(order, want) {
-		t.Errorf("order = %v, want %v: no answer asked for twice", order, want)
+	if want := []string{"a", "b", "c", "a", "b", "c", "b"}; !slices.Equal(order, want) {
+		t.Errorf("order = %v, want %v: no answer asked for twice, and the one that failed last", order, want)
 	}
-	if want := []string{"2/6 q03", "3/6 q01", "4/6 q02", "5/6 q03"}; !slices.Equal(progress, want) {
+	if want := []string{"2/6 c01", "3/6 c02", "4/6 c03", "5/6 c02"}; !slices.Equal(progress, want) {
 		t.Errorf("progress = %v, want %v", progress, want)
 	}
 
@@ -135,12 +135,13 @@ func TestExamStopsGoesOnAndScores(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !report.Complete || report.Bugs != (Tally{4, 2}) || report.FalseAlarms != 2 || report.NoisyQuestions != 2 || report.Unclear != 2 ||
-		report.Clean != 2 || report.Quiet != 0 || report.Tricks != (Tally{2, 0}) || report.CutShort != 2 || report.Tokens != 60 {
+		report.Clean != 2 || report.Quiet != 0 || report.Tricks != (Tally{2, 0}) || report.CutShort != 2 || report.Tokens != 65 {
 		t.Errorf("report = %+v", report)
 	}
 	text := report.Text()
-	for _, want := range []string{"2 of 4 (50%)", "2, on 2 of 6", "0 of 2 left alone", "0 of 2 (0%) found", "m1 and m2", "More than one model", "60 tokens",
-		"logic            2 of 2 (100%)", "q03 Halve, they say: zero", "q02 Tidy: c.go:1 naming", "q03 Halve, they say: a.go:4 style"} {
+	for _, want := range []string{"2 of 4 (50%)", "2, on 2 of 6", "0 of 2 left alone", "0 of 2 (0%) found", "m1 and m2", "More than one model", "65 tokens",
+		"logic            2 of 2 (100%)", "c03 Halve, they say: zero", "c02 Tidy: c.go:1 naming", "c03 Halve, they say: a.go:4 style",
+		"Found, by these findings\n  c01 Halve: zero: a.go:4 zero", "Cut short\n  c02 Tidy: 1 file(s)"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
@@ -172,16 +173,145 @@ func TestExamStopsWhenReviewsKeepFailing(t *testing.T) {
 	}
 }
 
+func TestQuestionsThatAlwaysFailDontBlockTheOthers(t *testing.T) {
+	questions := append(threeQuestions(t), parsed(t, "d", cleanSample+"\n"))
+	sitting, err := Open(t.TempDir(), NewSetup(ModeNative, questions, 1), questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(_ context.Context, _ string, q *Question) (Answer, error) {
+		if q.ID == "a" || q.ID == "b" {
+			return Answer{}, errors.New("content refused")
+		}
+		return Answer{}, nil
+	}
+	for range 2 {
+		if stopped, err := sitting.Run(t.Context(), refused, 0, nil); err != nil || !strings.Contains(stopped, "content refused") {
+			t.Fatalf("stopped = %q, %v", stopped, err)
+		}
+	}
+	report, err := sitting.Report()
+	if err != nil || report.Answered != 2 || report.Complete {
+		t.Errorf("report = %+v, %v, want the two others answered", report, err)
+	}
+}
+
+func TestTwoRunsOfOneExamAreKeptApart(t *testing.T) {
+	questions := threeQuestions(t)
+	dir := t.TempDir()
+	sitting, err := Open(dir, NewSetup(ModeNative, questions, 1), questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet := func(context.Context, string, *Question) (Answer, error) { return Answer{}, nil }
+	_, err = sitting.Run(t.Context(), func(ctx context.Context, repo string, q *Question) (Answer, error) {
+		if _, err := sitting.Run(ctx, quiet, 0, nil); err == nil || !strings.Contains(err.Error(), "another run") {
+			t.Errorf("error = %v, want the second run turned away", err)
+		}
+		return quiet(ctx, repo, q)
+	}, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sitting.Run(t.Context(), quiet, 0, nil); err != nil {
+		t.Errorf("the first run kept its lock: %v", err)
+	}
+}
+
 func TestOpenRefusesAnotherExamsFolder(t *testing.T) {
 	questions := threeQuestions(t)
 	dir := t.TempDir()
-	setup := NewSetup(ModeNative, questions, 1)
-	if _, err := Open(dir, setup, questions); err != nil {
+	setup := func() Setup {
+		s := NewSetup(ModeNative, questions, 1)
+		s.Settings = map[string]string{"model": "m1", "effort": "low"}
+		return s
+	}
+	if _, err := Open(dir, setup(), questions); err != nil {
 		t.Fatal(err)
 	}
-	setup.Args = []string{"--effort", "high"}
-	if _, err := Open(dir, setup, questions); err == nil || !strings.Contains(err.Error(), "--out") {
-		t.Errorf("error = %v, want advice to choose another folder", err)
+	if _, err := Open(dir, setup(), questions); err != nil {
+		t.Errorf("the same exam was refused: %v", err)
+	}
+	for want, change := range map[string]func(*Setup){
+		"(options)":      func(s *Setup) { s.Args = []string{"--effort", "high"} },
+		"(reviewer)":     func(s *Setup) { s.ReviewerDigest = "other" },
+		"(repeat)":       func(s *Setup) { s.Repeat = 2 },
+		"(questions)":    func(s *Setup) { delete(s.Questions, "c02") },
+		"(kind of exam)": func(s *Setup) { s.Mode = ModeDelegated },
+		"(model)":        func(s *Setup) { s.Settings["model"] = "m2" },
+		"(effort, rules)": func(s *Setup) {
+			s.Settings = map[string]string{"model": "m1", "rules": "r"}
+		},
+	} {
+		changed := setup()
+		change(&changed)
+		if _, err := Open(dir, changed, questions); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "--out") {
+			t.Errorf("error = %v, want %q and advice to choose another folder", err, want)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, setupFile), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, setup(), questions); err == nil || !strings.Contains(err.Error(), setupFile) {
+		t.Errorf("error = %v, want the broken file named", err)
+	}
+}
+
+func TestAnswersThatCantBeGradedAreNotSilence(t *testing.T) {
+	questions := threeQuestions(t)[:1]
+	dir := t.TempDir()
+	sitting, err := Open(dir, NewSetup(ModeDelegated, questions, 1), questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct{ answer, problem string }{
+		"no problems found": {`{"comments": []}`, ""},
+		"empty object":      {`{}`, `no "comments" list`},
+		"null":              {`{"comments": null}`, `no "comments" list`},
+		"another key":       {`{"findings": [{"path": "a.go", "content": "zero"}]}`, "findings"},
+		"a key too many":    {`{"comments": [{"path": "a.go", "line": 4, "content": "zero"}]}`, "line"},
+		"no path":           {`{"comments": [{"start_line": 4, "content": "zero"}]}`, `"path"`},
+		"no content":        {`{"comments": [{"path": "a.go", "start_line": 4}]}`, `"content"`},
+		"two objects":       {`{"comments": []} {"comments": []}`, "after the JSON"},
+		"broken":            {`{`, "c01.json can't be graded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, workDir, resultsDir, "c01.json"), []byte(tt.answer), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			report, err := sitting.Report()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := report.Results[0].Problem; report.Complete != (tt.problem == "") || !strings.Contains(got, tt.problem) {
+				t.Errorf("complete = %v, problem = %q, want %q", report.Complete, got, tt.problem)
+			}
+		})
+	}
+}
+
+func TestReportSaysWhatWasNotRead(t *testing.T) {
+	questions := threeQuestions(t)
+	sitting, err := Open(t.TempDir(), NewSetup(ModeNative, questions, 1), questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers := map[string]Answer{
+		"a": {NotRead: []string{"a.go"}},
+		"b": {NotRead: []string{"c.go"}},
+		"c": {Comments: []Finding{{Path: "a.go", StartLine: 4, Content: "zero"}}, NotRead: []string{"a.go"}, NoFileRecord: true},
+	}
+	if _, err := sitting.Run(t.Context(), func(_ context.Context, _ string, q *Question) (Answer, error) { return answers[q.ID], nil }, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	report, err := sitting.Report()
+	if err != nil || report.NotRead != 3 || report.Unseen != 1 || !report.NoFileRecord {
+		t.Errorf("report = %+v, %v, want 3 files not read and 1 bug missed with them", report, err)
+	}
+	for _, want := range []string{"3 changed file(s) no AI looked at, with 1 of the missed bugs", "c01 Halve: zero (its file wasn't read)", "doesn't say which files"} {
+		if !strings.Contains(report.Text(), want) {
+			t.Errorf("text lacks %q:\n%s", want, report.Text())
+		}
 	}
 }
 
@@ -192,18 +322,28 @@ func TestPrepareAndGradeAnOutsideReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sitting.Prepare(t.Context()); err != nil {
+	work, err := sitting.Prepare(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if request, err := os.ReadFile(filepath.Join(dir, "questions", "q01.request.txt")); err != nil || string(request) != "Halve a number.\n" {
-		t.Errorf("request = %q, %v", request, err)
+	// The reviewer's folder holds its work and nothing that speaks of an exam.
+	var names []string
+	entries, err := os.ReadDir(work)
+	for _, entry := range entries {
+		names = append(names, entry.Name())
 	}
-	if _, err := os.Stat(filepath.Join(dir, InstructionsFile)); err != nil {
-		t.Error(err)
+	if err != nil || filepath.Dir(work) != dir || !slices.Equal(names, []string{InstructionsFile, "changes", "results"}) {
+		t.Errorf("%s holds %v, %v", work, names, err)
+	}
+	if text, err := os.ReadFile(filepath.Join(work, InstructionsFile)); err != nil || strings.Contains(strings.ToLower(string(text)), "exam ") || strings.Contains(string(text), "question") {
+		t.Errorf("instructions = %s, %v", text, err)
+	}
+	if request, err := os.ReadFile(filepath.Join(work, "changes", "c01.request.txt")); err != nil || string(request) != "Halve a number.\n" {
+		t.Errorf("request = %q, %v", request, err)
 	}
 	// What the instructions ask for, written by hand.
 	answer := `{"comments": [{"path": "a.go", "start_line": 4, "end_line": 4, "content": "Division by zero"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "answers", "q01.json"), []byte(answer), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "results", "c01.json"), []byte(answer), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -217,17 +357,11 @@ func TestPrepareAndGradeAnOutsideReview(t *testing.T) {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 
-	if _, err := Resume(dir, questions[1:]); err == nil || !strings.Contains(err.Error(), "q01") {
+	if _, err := Resume(dir, questions[1:]); err == nil || !strings.Contains(err.Error(), "c01") {
 		t.Errorf("error = %v, want the missing question named", err)
 	}
 	if _, err := Resume(t.TempDir(), questions); err == nil {
 		t.Error("an empty folder passed for an exam")
-	}
-	if err := os.WriteFile(filepath.Join(dir, "answers", "q02.json"), []byte("{"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := resumed.Report(); err == nil || !strings.Contains(err.Error(), "q02.json") {
-		t.Errorf("error = %v, want the broken answer named", err)
 	}
 }
 
@@ -235,26 +369,42 @@ func TestCompare(t *testing.T) {
 	result := func(digest string, answered bool, grade Grade) Result {
 		return Result{Title: digest, Digest: digest, Attempt: 1, Answered: answered, Grade: &grade}
 	}
-	before := &Report{Setup: Setup{Mode: ModeNative}, Results: []Result{
+	before := &Report{Setup: Setup{Mode: ModeNative, Reviewer: "old"}, Models: []string{"m1"}, Questions: 4, Answered: 2, NoFileRecord: true, Results: []Result{
 		result("kept", true, Grade{Found: []string{"x"}, Missed: []string{"y"}, FalseAlarms: make([]Finding, 3)}),
 		result("only before", true, Grade{Missed: []string{"z"}}),
 		result("never", false, Grade{}),
+		result("only after", false, Grade{}),
 	}}
-	after := &Report{Setup: Setup{Mode: ModeNative}, Results: []Result{
+	after := &Report{Setup: Setup{Mode: ModeNative, Reviewer: "new"}, Models: []string{"m2"}, Questions: 4, Answered: 2, Results: []Result{
 		result("kept", true, Grade{Found: []string{"y"}, Missed: []string{"x"}, FalseAlarms: make([]Finding, 1)}),
 		result("only after", true, Grade{Found: []string{"w"}}),
+		result("never", false, Grade{}),
+		result("only before", false, Grade{}),
 	}}
+	after.Results[0].CutShort = 2
 	c, err := Compare(before, after)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Shared != 1 || c.Left != 2 || c.Before != (Side{Tally{2, 1}, 3}) || c.After != (Side{Tally{2, 1}, 1}) ||
+	if c.Complete || c.Shared != 1 || c.Left != 3 || c.Before.Bugs != (Tally{2, 1}) || c.Before.FalseAlarms != 3 || c.After.Bugs != (Tally{2, 1}) || c.After.FalseAlarms != 1 ||
 		!slices.Equal(c.Gained, []string{"kept: y"}) || !slices.Equal(c.Lost, []string{"kept: x"}) {
 		t.Errorf("comparison = %+v", c)
 	}
-	for _, want := range []string{"over 1 question(s); 2 that only one", "False alarms: 1, was 3", "Newly found\n  kept: y", "No longer found\n  kept: x"} {
+	for _, want := range []string{"UNFINISHED", "Before: old with m1, 2 of 4 answered", "After:  new with m2, 2 of 4 answered", "over 1 question(s); 3 without an answer",
+		"False alarms:    1, was 3", "Files cut short: 2, was unknown", "Different models", "Newly found\n  kept: y", "No longer found\n  kept: x"} {
 		if !strings.Contains(c.Text(), want) {
 			t.Errorf("text lacks %q:\n%s", want, c.Text())
+		}
+	}
+	before.Results, before.Complete, before.NoFileRecord = before.Results[:1], true, false
+	after.Results, after.Complete, after.Models = after.Results[:1], true, before.Models
+	after.Results[0].CutShort = 0
+	if c, err = Compare(before, after); err != nil || !c.Complete || c.Left != 0 {
+		t.Errorf("comparison = %+v, %v", c, err)
+	}
+	for _, unwanted := range []string{"UNFINISHED", "without an answer", "cut short", "Different models"} {
+		if strings.Contains(c.Text(), unwanted) {
+			t.Errorf("text of two finished exams has %q:\n%s", unwanted, c.Text())
 		}
 	}
 	if _, err := Compare(before, &Report{Setup: Setup{Mode: ModeDelegated}}); err == nil {
@@ -303,8 +453,10 @@ func TestProgramReview(t *testing.T) {
 		problem        string
 		limited        bool
 	}{
-		"complete":           {stdout: `{"status":"complete","comments":[{"path":"a.go","start_line":4,"end_line":5,"content":"zero"}],"llm":{"model":"m"},"summary":{"total_tokens":7},"files":{"partly_reviewed":1}}`},
-		"nothing to review":  {stdout: `{"status":"skipped","comments":[]}`},
+		"complete": {stdout: `{"status":"complete","comments":[{"path":"a.go","start_line":4,"end_line":5,"content":"zero"}],"llm":{"model":"m"},"summary":{"total_tokens":7},"files":{"partly_reviewed":1,"files":[
+			{"path":"a.go","state":"partly_reviewed"},{"path":"b.go","state":"missed"},{"path":"c.go","state":"left_out"},{"path":"d.lock","state":"code_only"},{"path":"e.go","state":"not_needed"}]}}`},
+		"no file record":     {stdout: `{"status":"success","comments":[]}`},
+		"skipped":            {stdout: `{"status":"skipped","message":"No supported files changed.","comments":[]}`, problem: "No supported files changed."},
 		"failed":             {stdout: `{"status":"failed","message":"Review failed."}`, exit: 1, problem: "Review failed."},
 		"partial":            {stdout: `{"status":"partial"}`, problem: `ended as "partial"`},
 		"good word, bad end": {stdout: `{"status":"complete","message":"odd"}`, exit: 1, problem: "odd"},
@@ -325,8 +477,12 @@ func TestProgramReview(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if name == "complete" && (len(answer.Comments) != 1 || answer.Model != "m" || answer.Tokens != 7 || answer.CutShort != 1) {
+				if name == "complete" && (len(answer.Comments) != 1 || answer.Model != "m" || answer.Tokens != 7 || answer.CutShort != 1 ||
+					answer.NoFileRecord || !slices.Equal(answer.NotRead, []string{"b.go", "c.go", "d.lock"})) {
 					t.Errorf("answer = %+v", answer)
+				}
+				if name == "no file record" && !answer.NoFileRecord {
+					t.Error("a build without a file record passes for one that read everything")
 				}
 				return
 			}

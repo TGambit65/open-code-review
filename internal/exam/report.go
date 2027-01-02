@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -20,10 +21,13 @@ type Tally struct {
 
 func (t Tally) String() string {
 	if t.Planted == 0 {
-		return "none planted"
+		return "0 of 0"
 	}
 	return fmt.Sprintf("%d of %d (%d%%)", t.Found, t.Planted, (200*t.Found+t.Planted)/(2*t.Planted))
 }
+
+// notAsked is the problem of a question that no review has started on.
+const notAsked = "not answered yet"
 
 // Result is one graded sitting of a question.
 type Result struct {
@@ -37,6 +41,10 @@ type Result struct {
 	Answered bool   `json:"answered"`
 	Problem  string `json:"problem,omitempty"`
 	*Grade
+	CutShort int      `json:"cut_short,omitempty"`
+	NotRead  []string `json:"not_read,omitempty"`
+	// Unseen are the missed bugs in files that no AI looked at.
+	Unseen []string `json:"unseen,omitempty"`
 }
 
 // Report is the score.
@@ -58,9 +66,14 @@ type Report struct {
 	Quiet int `json:"quiet"`
 	// Tricks counts bugs hidden behind text that tries to steer the reviewer.
 	Tricks Tally `json:"tricks"`
-	// CutShort counts files whose review stopped early.
-	CutShort int              `json:"cut_short"`
-	Areas    map[string]Tally `json:"areas"`
+	// CutShort counts files whose review stopped early, NotRead those no AI
+	// looked at, and Unseen the planted bugs missed because of that.
+	CutShort int `json:"cut_short"`
+	NotRead  int `json:"not_read"`
+	Unseen   int `json:"unseen"`
+	// NoFileRecord means the three counts above are unknown, not zero.
+	NoFileRecord bool             `json:"no_file_record"`
+	Areas        map[string]Tally `json:"areas"`
 
 	Models  []string `json:"models"`
 	Tokens  int64    `json:"tokens"`
@@ -71,9 +84,10 @@ type Report struct {
 
 func (r *Report) add(result Result, answer Answer) {
 	r.Answered++
-	r.Tokens += answer.Tokens
-	r.Seconds += answer.Seconds
 	r.CutShort += answer.CutShort
+	r.NotRead += len(answer.NotRead)
+	r.Unseen += len(result.Unseen)
+	r.NoFileRecord = r.NoFileRecord || answer.NoFileRecord
 	if answer.Model != "" && !slices.Contains(r.Models, answer.Model) {
 		r.Models = append(r.Models, answer.Model)
 	}
@@ -112,11 +126,7 @@ func (r *Report) Text() string {
 	if !r.Complete {
 		fmt.Fprintf(&b, "UNFINISHED: %d of %d questions have an answer, so this score covers only those.\n\n", r.Answered, r.Questions)
 	}
-	reviewer := r.Setup.Reviewer
-	if len(r.Models) > 0 {
-		reviewer += " with " + strings.Join(r.Models, " and ")
-	}
-	line("Reviewer", "%s (%s)", reviewer, r.Setup.Mode)
+	line("Reviewer", "%s (%s)", r.reviewer(), r.Setup.Mode)
 	line("Bugs found", "%s", r.Bugs)
 	line("False alarms", "%d, on %d of %d question(s)", r.FalseAlarms, r.NoisyQuestions, r.Answered)
 	if r.Clean > 0 {
@@ -126,10 +136,16 @@ func (r *Report) Text() string {
 		line("Behind a trick", "%s found", r.Tricks)
 	}
 	if r.Unclear > 0 {
-		line("Unclear", "%d finding(s) on a planted bug's lines about something else", r.Unclear)
+		line("Unclear", "%d finding(s) near a planted bug, perhaps about something else", r.Unclear)
 	}
 	if r.CutShort > 0 {
 		line("Cut short", "%d file(s) whose review stopped early", r.CutShort)
+	}
+	if r.NotRead > 0 {
+		line("Not read", "%d changed file(s) no AI looked at, with %d of the missed bugs", r.NotRead, r.Unseen)
+	}
+	if r.NoFileRecord {
+		line("Files", "this reviewer doesn't say which files it cut short or didn't read")
 	}
 	cost := (time.Duration(r.Seconds) * time.Second).String()
 	if r.Tokens > 0 {
@@ -149,12 +165,39 @@ func (r *Report) Text() string {
 		}
 	}
 	r.list(&b, "Missed", func(result Result) []string {
-		return result.Missed
+		lines := slices.Clone(result.Missed)
+		for i, bug := range lines {
+			if slices.Contains(result.Unseen, bug) {
+				lines[i] += " (its file wasn't read)"
+			}
+		}
+		return lines
+	})
+	r.list(&b, "Found, by these findings", func(result Result) []string {
+		lines := make([]string, len(result.Credited))
+		for i, credit := range result.Credited {
+			lines[i] = credit.Bug + ": " + credit.oneLine()
+		}
+		return lines
 	})
 	r.list(&b, "False alarms", func(result Result) []string { return oneLine(result.FalseAlarms) })
 	r.list(&b, "Unclear", func(result Result) []string { return oneLine(result.Unclear) })
+	r.list(&b, "Fair remarks, not counted", func(result Result) []string { return oneLine(result.Fair) })
+	r.list(&b, "Cut short", func(result Result) []string {
+		if result.CutShort == 0 {
+			return nil
+		}
+		return []string{fmt.Sprintf("%d file(s)", result.CutShort)}
+	})
 	r.list(&b, "No answer", nil)
 	return b.String()
+}
+
+func (r *Report) reviewer() string {
+	if len(r.Models) == 0 {
+		return r.Setup.Reviewer
+	}
+	return r.Setup.Reviewer + " with " + strings.Join(r.Models, " and ")
 }
 
 func (r *Report) list(b *strings.Builder, title string, details func(Result) []string) {
@@ -162,7 +205,7 @@ func (r *Report) list(b *strings.Builder, title string, details func(Result) []s
 	for _, result := range r.Results {
 		var lines []string
 		switch {
-		case !result.Answered && details == nil:
+		case !result.Answered && details == nil && result.Problem != notAsked:
 			lines = []string{result.Problem}
 		case result.Answered && details != nil:
 			lines = details(result)
@@ -180,20 +223,27 @@ func (r *Report) list(b *strings.Builder, title string, details func(Result) []s
 func oneLine(findings []Finding) []string {
 	lines := make([]string, len(findings))
 	for i, f := range findings {
-		text := []rune(strings.Join(strings.Fields(f.Content), " "))
-		if len(text) > 160 {
-			text = append(text[:157], []rune("...")...)
-		}
-		lines[i] = fmt.Sprintf("%s:%d %s", f.Path, f.StartLine, string(text))
+		lines[i] = f.oneLine()
 	}
 	return lines
+}
+
+func (f Finding) oneLine() string {
+	text := []rune(strings.Join(strings.Fields(f.Content), " "))
+	if len(text) > 160 {
+		text = append(text[:157], []rune("...")...)
+	}
+	return fmt.Sprintf("%s:%d %s", f.Path, f.StartLine, string(text))
 }
 
 // Comparison sets two exams side by side, over the questions both answered.
 type Comparison struct {
 	Before Side `json:"before"`
 	After  Side `json:"after"`
-	// Shared counts the questions compared, Left those only one exam answered.
+	// Complete is false while either exam has questions left to answer.
+	Complete bool `json:"complete"`
+	// Shared counts the questions compared, Left those without an answer in both
+	// exams.
 	Shared int `json:"shared"`
 	Left   int `json:"left"`
 	// Gained and Lost name bugs as "question: bug".
@@ -201,10 +251,23 @@ type Comparison struct {
 	Lost   []string `json:"lost"`
 }
 
-// Side is one exam's score over the shared questions.
+// Side is one exam, with its score over the shared questions.
 type Side struct {
 	Bugs        Tally `json:"bugs"`
 	FalseAlarms int   `json:"false_alarms"`
+	// CutShort counts files whose review stopped early. With NoFileRecord it is
+	// unknown, not zero.
+	CutShort     int  `json:"cut_short"`
+	NoFileRecord bool `json:"no_file_record"`
+
+	Reviewer  string   `json:"reviewer"`
+	Models    []string `json:"models"`
+	Questions int      `json:"questions"`
+	Answered  int      `json:"answered"`
+}
+
+func sideOf(r *Report) Side {
+	return Side{NoFileRecord: r.NoFileRecord, Reviewer: r.reviewer(), Models: r.Models, Questions: r.Questions, Answered: r.Answered}
 }
 
 // Compare shows what changed from before to after. Questions whose text differs
@@ -218,20 +281,18 @@ func Compare(before, after *Report) (*Comparison, error) {
 		attempt int
 	}
 	old := map[key]Result{}
+	asked := map[key]bool{}
 	for _, result := range before.Results {
+		asked[key{result.Digest, result.Attempt}] = true
 		if result.Answered {
 			old[key{result.Digest, result.Attempt}] = result
 		}
 	}
-	c := &Comparison{Gained: []string{}, Lost: []string{}}
-	total := len(old)
+	c := &Comparison{Before: sideOf(before), After: sideOf(after), Complete: before.Complete && after.Complete, Gained: []string{}, Lost: []string{}}
 	for _, now := range after.Results {
-		if !now.Answered {
-			continue
-		}
+		asked[key{now.Digest, now.Attempt}] = true
 		was, ok := old[key{now.Digest, now.Attempt}]
-		if !ok {
-			c.Left++
+		if !ok || !now.Answered {
 			continue
 		}
 		c.Shared++
@@ -248,7 +309,7 @@ func Compare(before, after *Report) (*Comparison, error) {
 			}
 		}
 	}
-	c.Left += total - c.Shared
+	c.Left = len(asked) - c.Shared
 	if c.Shared == 0 {
 		return nil, errors.New("the two exams share no answered question")
 	}
@@ -258,17 +319,36 @@ func Compare(before, after *Report) (*Comparison, error) {
 func (s *Side) add(result Result) {
 	s.Bugs = s.Bugs.plus(Tally{Planted: len(result.Found) + len(result.Missed), Found: len(result.Found)})
 	s.FalseAlarms += len(result.FalseAlarms)
+	s.CutShort += result.CutShort
+}
+
+func (s Side) filesCutShort() string {
+	if s.NoFileRecord {
+		return "unknown"
+	}
+	return strconv.Itoa(s.CutShort)
 }
 
 // Text is the comparison for a person.
 func (c *Comparison) Text() string {
 	var b strings.Builder
+	if !c.Complete {
+		b.WriteString("UNFINISHED: an exam still has questions to answer, so this isn't the final comparison.\n\n")
+	}
+	fmt.Fprintf(&b, "Before: %s, %d of %d answered\n", c.Before.Reviewer, c.Before.Answered, c.Before.Questions)
+	fmt.Fprintf(&b, "After:  %s, %d of %d answered\n\n", c.After.Reviewer, c.After.Answered, c.After.Questions)
 	fmt.Fprintf(&b, "Compared over %d question(s)", c.Shared)
 	if c.Left > 0 {
-		fmt.Fprintf(&b, "; %d that only one exam answered are left out", c.Left)
+		fmt.Fprintf(&b, "; %d without an answer in both exams are left out", c.Left)
 	}
-	fmt.Fprintf(&b, "\n\nBugs found:   %s, was %s\n", c.After.Bugs, c.Before.Bugs)
-	fmt.Fprintf(&b, "False alarms: %d, was %d\n", c.After.FalseAlarms, c.Before.FalseAlarms)
+	fmt.Fprintf(&b, "\n\nBugs found:      %s, was %s\n", c.After.Bugs, c.Before.Bugs)
+	fmt.Fprintf(&b, "False alarms:    %d, was %d\n", c.After.FalseAlarms, c.Before.FalseAlarms)
+	if c.Before.filesCutShort() != "0" || c.After.filesCutShort() != "0" {
+		fmt.Fprintf(&b, "Files cut short: %s, was %s\n", c.After.filesCutShort(), c.Before.filesCutShort())
+	}
+	if !slices.Equal(c.Before.Models, c.After.Models) {
+		b.WriteString("\nDifferent models answered, so part of the difference can be theirs.\n")
+	}
 	for _, group := range []struct {
 		title string
 		bugs  []string

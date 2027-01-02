@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/alibaba/open-code-review/internal/filerecord"
 )
 
 // Program is an ocr binary that reviews. It can be another build than the one
@@ -57,8 +59,13 @@ type output struct {
 	Summary struct {
 		TotalTokens int64 `json:"total_tokens"`
 	} `json:"summary"`
-	Files struct {
+	// Files is missing from builds that keep no record of every file.
+	Files *struct {
 		PartlyReviewed int `json:"partly_reviewed"`
+		Files          []struct {
+			Path  string           `json:"path"`
+			State filerecord.State `json:"state"`
+		} `json:"files"`
 	} `json:"files"`
 	Retries struct {
 		Requests []struct {
@@ -121,11 +128,20 @@ func (p Program) Review(ctx context.Context, dir string, q *Question) (Answer, e
 	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
 		return Answer{}, errors.New(cmp.Or(lastLine(stderr.String()), lastLine(stdout.String()), fmt.Sprint(runErr)))
 	}
-	answer := Answer{Comments: out.Comments, CutShort: out.Files.PartlyReviewed, Model: out.LLM.Model, Tokens: out.Summary.TotalTokens}
+	answer := Answer{Comments: out.Comments, NoFileRecord: out.Files == nil, Model: out.LLM.Model, Tokens: out.Summary.TotalTokens}
+	if out.Files != nil {
+		answer.CutShort = out.Files.PartlyReviewed
+		for _, file := range out.Files.Files {
+			if slices.Contains([]filerecord.State{filerecord.Missed, filerecord.LeftOut, filerecord.CodeOnly}, file.State) {
+				answer.NotRead = append(answer.NotRead, file.Path)
+			}
+		}
+	}
 	if err := out.failedRequest(); err != nil {
 		return answer, err
 	}
-	if runErr == nil && slices.Contains([]string{"complete", "success", "skipped"}, out.Status) {
+	// A skipped review looked at nothing, so its silence is no answer.
+	if runErr == nil && slices.Contains([]string{"complete", "success"}, out.Status) {
 		return answer, nil
 	}
 	return answer, errors.New(cmp.Or(out.Message, lastLine(stderr.String()), fmt.Sprintf("the review ended as %q", out.Status)))

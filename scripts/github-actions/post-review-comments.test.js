@@ -899,6 +899,36 @@ async function testReviewCoverage() {
   assert.strictEqual(github.issueComments.length, 0);
 }
 
+async function testFinishedReviewNamesTheFilesItDidNotCover() {
+  const selected = [{ path: "a.go" }, { path: "b.go" }];
+  const manifest = ckManifest({ coverage: { selected, completed: selected, reused: [], failed: [], waived: [] } });
+  const left = Array.from({ length: 6 }, (_, i) => ({ path: `docs/${i}.md`, state: "missed", reason: "unsupported_ext", detail: "file type not reviewed" }));
+  const files = {
+    complete: false, total: 11, reviewed: 1, partly_reviewed: 1, missed: 6, not_needed: 2, left_out: 1,
+    files: [
+      { path: "a.go", state: "reviewed" },
+      { path: "b.go", state: "partly_reviewed", reason: "tool_limit" },
+      ...left,
+      { path: "gone.go", state: "not_needed", reason: "deleted" },
+      { path: "mine.go", state: "left_out", reason: "user_exclude" },
+    ],
+  };
+  for (const comments of [[], [{ path: "foo.js", content: "finding text" }]]) {
+    const { github } = await run({ result: { comments, warnings: [], manifest, files, message: "Review complete." } });
+    const body = lastSummaryBody(github);
+    const visible = body.split("<details>")[0];
+    assert.match(visible, /⚠️ \*\*OpenCodeReview · Unfinished review: 7 of 8 files not fully reviewed\*\*/);
+    assert.match(visible, /Not fully reviewed: `b\.go` \(tool_limit\), `docs\/0\.md` \(file type not reviewed\), .* and 2 more in Review info\./);
+    assert.doesNotMatch(body, /✅|Complete review/);
+    assert.match(body, /<code>a\.go<\/code> \| Reviewed \|/);
+    assert.match(body, /<code>b\.go<\/code> \| Partly reviewed — tool_limit \|/);
+    assert.match(body, /<code>docs\/5\.md<\/code> \| Not reviewed — file type not reviewed \|/);
+    assert.doesNotMatch(body, /gone\.go|mine\.go/);
+  }
+  const { github } = await run({ result: { comments: [], warnings: [], manifest, files: { complete: true, total: 2 } } });
+  assert.match(lastSummaryBody(github), /Complete review: 2 of 2 selected files covered/);
+}
+
 async function testCoveragePushesAnOtherwisePublishableSummaryOverTheLimit() {
   const { buildPreReviewSummaryBody, buildSummaryBody, formatSummaryComments, NO_LINE_REASON } =
     require("./post-review-comments.js");
@@ -3078,6 +3108,7 @@ async function main() {
   await testZeroFindingWarningsPreserveSummaryOwnership();
   await testZeroFindingWarningsDoNotBlockCheckpoint();
   await testReviewCoverage();
+  await testFinishedReviewNamesTheFilesItDidNotCover();
   await testCoveragePushesAnOtherwisePublishableSummaryOverTheLimit();
   await testLongFailureDiagnosticRetainsRunAnchorAndCheckpoint();
   await testIncrementalSkipsOverlapping();

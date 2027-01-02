@@ -437,6 +437,28 @@ def coverage_cell(value):
     return html.escape(str(value), quote=False).replace("|", "&#124;").replace("\r", " ").replace("\n", " ")
 
 
+def coverage_gaps(result):
+    """The files a finished review didn't fully cover, or None when it covered all.
+
+    The manifest only knows the selected files; this also counts those left out.
+    """
+    record = result.get("files")
+    if not isinstance(record, dict) or record.get("complete") is not False:
+        return None
+    files = record.get("files") if isinstance(record.get("files"), list) else []
+    return {
+        "files": {item["path"]: item for item in files
+                  if isinstance(item, dict) and item.get("path")
+                  and item.get("state") in ("missed", "partly_reviewed")},
+        "count": (record.get("missed") or 0) + (record.get("partly_reviewed") or 0),
+        "needed": (record.get("total") or 0) - (record.get("not_needed") or 0) - (record.get("left_out") or 0),
+    }
+
+
+def gap_reason(item):
+    return coverage_cell(item.get("detail") or item.get("reason") or "reason not recorded")
+
+
 def format_review_coverage(result):
     manifest = result.get("manifest") or {}
     state = manifest.get("terminal_state") or result.get("status")
@@ -448,17 +470,26 @@ def format_review_coverage(result):
     known = isinstance(coverage.get("selected"), list) and all(
         isinstance(coverage.get(key), list) for key, _ in outcomes)
     incomplete = state in ("partial", "failed", "completed_with_errors")
+    gaps = coverage_gaps(result)
     heading = ""
     if incomplete or (known and state != "skipped"):
         label = {"partial": "Partial review", "failed": "Failed review",
                  "completed_with_errors": "Review completed with errors",
-                 "complete": "Complete review", "skipped": "Review skipped"}.get(state, "Review")
+                 "complete": "Unfinished review" if gaps else "Complete review", "skipped": "Review skipped"}.get(state, "Review")
         count = "Coverage details unavailable"
-        if known:
+        if gaps and not incomplete:
+            count = "%d of %d files not fully reviewed" % (gaps["count"], gaps["needed"])
+        elif known:
             count = "%d of %d selected files covered" % (
                 len(coverage["completed"]) + len(coverage["reused"]), len(coverage["selected"]))
         waived = " · %d waived" % len(coverage["waived"]) if known and coverage["waived"] else ""
-        heading = "%s**OpenCodeReview · %s: %s%s**" % ("⚠️ " if incomplete else "", label, count, waived)
+        heading = "%s**OpenCodeReview · %s: %s%s**" % ("⚠️ " if incomplete or gaps else "", label, count, waived)
+        if gaps and not incomplete and gaps["files"]:
+            shown = ["`%s` (%s)" % (coverage_cell(path), gap_reason(item))
+                     for path, item in list(gaps["files"].items())[:5]]
+            more = len(gaps["files"]) - len(shown)
+            heading += "\n\nNot fully reviewed: %s%s." % (
+                ", ".join(shown), " and %d more in Review info" % more if more else "")
 
     info = []
     shas = _extract_expected_shas(result)
@@ -466,6 +497,7 @@ def format_review_coverage(result):
         info.append("**Reviewed commits:** `%s` → `%s`" % (shas["base"][:7], shas["head"][:7]))
     failed_causes = {}
     rows = []
+    listed = set()
     for key, label in outcomes:
         if not isinstance(coverage.get(key), list):
             continue
@@ -477,9 +509,16 @@ def format_review_coverage(result):
                 if cause == "budget":
                     cause = "budget exhausted"
                 failed_causes[cause] = failed_causes.get(cause, 0) + 1
-            reason = ": ".join(coverage_cell(item[k]) for k in ("classification", "reason") if item.get(k))
+            gap = gaps["files"].get(item["path"]) if gaps else None
+            partly = gap is not None and gap.get("state") == "partly_reviewed"
+            reason = gap_reason(gap) if partly else ": ".join(
+                coverage_cell(item[k]) for k in ("classification", "reason") if item.get(k))
             rows.append("| <code>%s</code> | %s%s |" % (
-                coverage_cell(item["path"]), label, " — " + reason if reason else ""))
+                coverage_cell(item["path"]), "Partly reviewed" if partly else label, " — " + reason if reason else ""))
+            listed.add(item["path"])
+    for path, item in gaps["files"].items() if gaps else ():
+        if path not in listed:
+            rows.append("| <code>%s</code> | Not reviewed — %s |" % (coverage_cell(path), gap_reason(item)))
     if state == "failed":
         failure = manifest.get("run_failure")
         failure = failure if isinstance(failure, dict) else {}
@@ -1480,7 +1519,7 @@ def publish(result, diff_refs, poster, config, sleep=_sleep):
             summary = finding_count(0, heading)
         else:
             message = result.get("message", "No comments generated. Looks good to me.")
-            summary = "✅ **OpenCodeReview**: %s" % message
+            summary = "%s **OpenCodeReview**: %s" % ("⚠️" if coverage_gaps(result) else "✅", message)
         pages = summary_pages(summary, [warning_section] if heading else [], run_tag, bool(heading))
         stats["summary_url"] = publish_summary_pages(
             poster, pages, details, sticky, None, tag, outcome=summary_outcome

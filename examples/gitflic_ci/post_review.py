@@ -257,9 +257,11 @@ def publish(result, diffs_by_path, post):
     newLine/oldLine/newPath/oldPath. Returns {"inline": int, "fallback": int}.
     """
     comments = result.get("comments") or []
+    # A run can end well and still have left files out or cut their review short.
+    unfinished = (result.get("files") or {}).get("complete") is False
     if not comments:
         message = result.get("message") or "No comments generated. Looks good to me."
-        post({"message": "✅ **OpenCodeReview**: " + message})
+        post({"message": "%s **OpenCodeReview**: %s" % ("⚠️" if unfinished else "✅", message)})
         return {"inline": 0, "fallback": 0}
 
     inline = 0
@@ -314,6 +316,8 @@ def publish(result, diffs_by_path, post):
     summary = "🔍 **OpenCodeReview** found **%d** issue(s) in this MR." % len(comments)
     summary += "\n- ✅ %d posted as inline comment(s)" % inline
     summary += "\n- 📝 %d posted as summary (could not be placed inline)" % len(failed)
+    if unfinished:
+        summary += "\n\n⚠️ " + (result.get("message") or "Some files were not fully reviewed.")
     warnings = result.get("warnings") or []
     if warnings:
         summary += "\n\n⚠️ %d warning(s) occurred during review." % len(warnings)

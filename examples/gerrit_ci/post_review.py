@@ -131,6 +131,10 @@ def build_review_input(result):
         if not detail or ALL_CLEAR_RE.match(detail):
             detail = "review did not complete (status=%s)" % status
         incomplete_note = "\u26a0\ufe0f **OpenCodeReview (%s)**: %s" % (status, detail)
+    elif (result.get("files") or {}).get("complete") is False:
+        incomplete_note = "\u26a0\ufe0f **OpenCodeReview**: %s" % (
+            result.get("message") or "Some files were not fully reviewed."
+        )
 
     if comments:
         inline = sum(len(v) for v in grouped.values())

@@ -243,6 +243,16 @@ class BuildReviewInputTest(unittest.TestCase):
                 ri = build([], **extra)
                 self.assertEqual(ri["message"], "OpenCodeReview: " + expected_detail)
 
+    def test_unfinished_review_warns_with_and_without_findings(self):
+        files = {"complete": False, "missed": 1, "total": 3}
+        ri = build([], status="complete", files=files, message="1 of 3 files were not fully reviewed.")
+        self.assertEqual(ri["message"],
+                         "\u26a0\ufe0f **OpenCodeReview**: 1 of 3 files were not fully reviewed.")
+        ri = build([comment()], status="complete", files=files, summary={"files_reviewed": 2})
+        self.assertTrue(ri["message"].startswith(
+            "\u26a0\ufe0f **OpenCodeReview**: Some files were not fully reviewed."))
+        self.assertIn("1 posted as inline comment(s).", ri["message"])
+
     def test_partial_status_with_inline_comments_warns_above_findings(self):
         ri = build([comment()], status="partial", summary={"files_reviewed": 3},
                    message="Review partially complete: 1 finding(s); 2 of 5 selected item(s) failed.")

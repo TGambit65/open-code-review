@@ -918,12 +918,20 @@ async function testFinishedReviewNamesTheFilesItDidNotCover() {
     const body = lastSummaryBody(github);
     const visible = body.split("<details>")[0];
     assert.match(visible, /⚠️ \*\*OpenCodeReview · Unfinished review: 7 of 8 files not fully reviewed\*\*/);
-    assert.match(visible, /Not fully reviewed: `b\.go` \(tool_limit\), `docs\/0\.md` \(file type not reviewed\), .* and 2 more in Review info\./);
+    assert.match(visible, /Not fully reviewed: <code>b\.go<\/code> \(tool_limit\), <code>docs\/0\.md<\/code> \(file type not reviewed\), .* and 2 more in Review info\./);
     assert.doesNotMatch(body, /✅|Complete review/);
     assert.match(body, /<code>a\.go<\/code> \| Reviewed \|/);
     assert.match(body, /<code>b\.go<\/code> \| Partly reviewed — tool_limit \|/);
     assert.match(body, /<code>docs\/5\.md<\/code> \| Not reviewed — file type not reviewed \|/);
     assert.doesNotMatch(body, /gone\.go|mine\.go/);
+  }
+  const odd = ["a`[x](y)`@org&b_c_.js", "www.example.com/*a*|~b~.js"];
+  const { github: named } = await run({ result: { comments: [], warnings: [], manifest, files: {
+    complete: false, total: 4, missed: 2, files: odd.map(path => ({ path, state: "missed", reason: "timeout" })),
+  } } });
+  for (const shown of ["<code>a&#96;&#91;x&#93;(y)&#96;&#64;org&amp;b&#95;c&#95;.js</code>",
+    "<code>www&#46;example.com/&#42;a&#42;&#124;&#126;b&#126;.js</code>"]) {
+    assert.strictEqual(lastSummaryBody(named).split(shown).length, 3, `${shown} in the headline and the table`);
   }
   const { github } = await run({ result: { comments: [], warnings: [], manifest, files: { complete: true, total: 2 } } });
   assert.match(lastSummaryBody(github), /Complete review: 2 of 2 selected files covered/);

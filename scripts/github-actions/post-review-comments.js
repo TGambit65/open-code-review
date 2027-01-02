@@ -2432,6 +2432,14 @@ function coverageCell(value) {
     .replace(/\|/g, "&#124;").replace(/[\r\n]/g, " ");
 }
 
+// A change can name its files as it likes: as entities, Markdown characters stay
+// part of the name instead of adding a link or a mention to the summary.
+function fileCell(path) {
+  const name = coverageCell(path)
+    .replace(/[\\`*_~$@:[\]]|(?<=www)\./g, (char) => `&#${char.charCodeAt(0)};`);
+  return `<code>${name}</code>`;
+}
+
 // The files a finished review didn't fully cover, or null when it covered all.
 // The manifest only knows the selected files; this also counts those left out.
 function coverageGaps(result) {
@@ -2478,7 +2486,7 @@ function formatReviewCoverage(result, checkpointRange) {
     const waived = coverage.waived?.length ? ` · ${coverage.waived.length} waived` : "";
     heading = `${incomplete || gaps ? "⚠️ " : ""}**OpenCodeReview · ${label}: ${count}${waived}**`;
     if (gaps && !incomplete && gaps.files.size) {
-      const shown = [...gaps.files].slice(0, 5).map(([path, file]) => `\`${coverageCell(path)}\` (${gapReason(file)})`);
+      const shown = [...gaps.files].slice(0, 5).map(([path, file]) => `${fileCell(path)} (${gapReason(file)})`);
       const more = gaps.files.size - shown.length;
       heading += `\n\nNot fully reviewed: ${shown.join(", ")}${more ? ` and ${more} more in Review info` : ""}.`;
     }
@@ -2504,13 +2512,13 @@ function formatReviewCoverage(result, checkpointRange) {
       const partly = gaps?.files.get(item.path)?.state === "partly_reviewed" ? gaps.files.get(item.path) : null;
       const reason = partly ? gapReason(partly)
         : [item.classification, item.reason].filter(Boolean).map(coverageCell).join(": ");
-      rows.push(`| <code>${coverageCell(item.path)}</code> | ${partly ? "Partly reviewed" : label}${reason ? " — " + reason : ""} |`);
+      rows.push(`| ${fileCell(item.path)} | ${partly ? "Partly reviewed" : label}${reason ? " — " + reason : ""} |`);
       listed.add(item.path);
     }
   }
   for (const [path, file] of gaps?.files || []) {
     if (listed.has(path)) continue;
-    rows.push(`| <code>${coverageCell(path)}</code> | Not reviewed — ${gapReason(file)} |`);
+    rows.push(`| ${fileCell(path)} | Not reviewed — ${gapReason(file)} |`);
   }
   if (state === "failed") {
     const failure = manifest.run_failure;

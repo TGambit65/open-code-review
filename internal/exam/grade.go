@@ -38,9 +38,9 @@ type Grade struct {
 	Credited []Remark `json:"credited,omitempty"`
 	// FalseAlarms point somewhere with nothing wrong.
 	FalseAlarms []Remark `json:"false_alarms,omitempty"`
-	// Unclear findings point at a planted bug but use none of its words, or
-	// point at no line and fit several bugs. They count neither for nor against
-	// the reviewer.
+	// Unclear findings point at a planted bug but use none of its words, or point
+	// at no line in a bug's file and don't say which bug they are about. They count
+	// neither for nor against the reviewer.
 	Unclear []Remark `json:"unclear,omitempty"`
 	// Fair findings point at a place the question lists as fine to remark on.
 	Fair []Remark `json:"fair,omitempty"`
@@ -102,7 +102,7 @@ func (q *Question) GradeFindings(findings []Finding, decided map[int]string) Gra
 			grade.Unclear = append(grade.Unclear, remark(about, open))
 		case finding.located() && fine <= lineSlack && fine < distance:
 			grade.Fair = append(grade.Fair, remark(nil, nil))
-		case finding.located() && len(near) > 0:
+		case len(near) > 0:
 			grade.Unclear = append(grade.Unclear, remark(q.within(finding), open))
 		default:
 			grade.FalseAlarms = append(grade.FalseAlarms, remark(nil, nil))

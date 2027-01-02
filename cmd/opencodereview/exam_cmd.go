@@ -165,7 +165,7 @@ func runExam(cmd *cobra.Command, opts examOptions, reviewArgs []string) error {
 	ctx, stop := interruptContextWithForcedExit(cmd.Context())
 	defer stop()
 
-	if reviewArgs, err = absolutePaths(reviewArgs, "--rule", "--background-file"); err != nil {
+	if reviewArgs, err = absolutePaths(reviewArgs, "rule", "background-file"); err != nil {
 		return err
 	}
 	program := exam.Program{Path: opts.reviewer, Args: reviewArgs}
@@ -206,32 +206,38 @@ func runExam(cmd *cobra.Command, opts examOptions, reviewArgs []string) error {
 	return err
 }
 
-// absolutePaths rewrites the values of these flags, since every review runs in
-// the folder of its own question.
+// absolutePaths repeats the files that these flags name with their whole path,
+// since every review runs in the folder of its own question.
 func absolutePaths(args []string, flags ...string) ([]string, error) {
+	parsed, _, err := examReviewFlags(args)
+	if err != nil {
+		return nil, err
+	}
 	args = slices.Clone(args)
-	for i := range args {
-		flag, value, joined := strings.Cut(args[i], "=")
-		if !slices.Contains(flags, flag) || !joined && i+1 == len(args) {
-			continue
-		}
-		if !joined {
-			value = args[i+1]
-		}
-		if value == "" {
+	for _, name := range flags {
+		value := parsed.Flag(name).Value.String()
+		if value == "" || filepath.IsAbs(value) {
 			continue
 		}
 		path, err := filepath.Abs(value)
 		if err != nil {
 			return nil, err
 		}
-		if joined {
-			args[i] = flag + "=" + path
-		} else {
-			args[i+1] = path
-		}
+		args = append(args, "--"+name+"="+path)
 	}
 	return args, nil
+}
+
+// examReviewFlags passes flags it doesn't know, since the reviewer can be
+// another build.
+func examReviewFlags(args []string) (*cobra.Command, *reviewOptions, error) {
+	var opts reviewOptions
+	flags := &cobra.Command{FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true}}
+	registerReviewFlags(flags, &opts)
+	if err := flags.ParseFlags(args); err != nil {
+		return nil, nil, fmt.Errorf("flags for the review: %w", err)
+	}
+	return flags, &opts, nil
 }
 
 // errExamUnfinished keeps a script from taking part of a score for all of it.
@@ -240,12 +246,9 @@ var errExamUnfinished = errors.New("the exam isn't finished, so this result cove
 // examSettings returns what a review takes from the user's configuration. An
 // exam that went on after one of these changed would mix two reviewers.
 func examSettings(ctx context.Context, reviewArgs []string) (map[string]string, error) {
-	// The reviewer can be another build, so flags this one doesn't know pass.
-	var opts reviewOptions
-	flags := &cobra.Command{FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true}}
-	registerReviewFlags(flags, &opts)
-	if err := flags.ParseFlags(reviewArgs); err != nil {
-		return nil, fmt.Errorf("flags for the review: %w", err)
+	_, opts, err := examReviewFlags(reviewArgs)
+	if err != nil {
+		return nil, err
 	}
 	path, err := defaultConfigPath()
 	if err != nil {

@@ -163,9 +163,21 @@ func TestExamTakesRelativePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := absolutePaths([]string{"--rule=a.json", "--model", "b", "--background-file", "c.md", "--rule"}, "--rule", "--background-file")
-	if want := []string{"--rule=" + filepath.Join(here, "a.json"), "--model", "b", "--background-file", filepath.Join(here, "c.md"), "--rule"}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("absolutePaths = %q, %v, want %q", got, err, want)
+	rule, notes := "--rule="+filepath.Join(here, "a.json"), "--background-file="+filepath.Join(here, "c.md")
+	for _, tt := range []struct{ args, added []string }{
+		{[]string{"--rule=a.json", "--model", "b", "--background-file", "c.md"}, []string{rule, notes}},
+		{[]string{"-B", "c.md"}, []string{notes}},
+		{[]string{"-Bc.md", "--new-flag", "x"}, []string{notes}},
+		{[]string{"--rule", filepath.Join(here, "a.json")}, nil},
+		{[]string{"--rule="}, nil},
+	} {
+		got, err := absolutePaths(tt.args, "rule", "background-file")
+		if want := slices.Concat(tt.args, tt.added); err != nil || !slices.Equal(got, want) {
+			t.Errorf("absolutePaths = %q, %v, want %q", got, err, want)
+		}
+	}
+	if _, err := absolutePaths([]string{"--rule"}, "rule"); err == nil {
+		t.Error("a flag without its value passed")
 	}
 }
 

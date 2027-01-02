@@ -81,7 +81,7 @@ func TestUnknownReasonsCountAsMissed(t *testing.T) {
 }
 
 func TestFromManifest(t *testing.T) {
-	if FromManifest(nil) != nil {
+	if FromManifest(nil, nil) != nil {
 		t.Error("a run without a manifest has no record")
 	}
 	manifest := &session.RunManifest{Coverage: session.Coverage{
@@ -95,7 +95,7 @@ func TestFromManifest(t *testing.T) {
 			{Path: "ours.go", ExcludeReason: model.ExcludeUserRule},
 		},
 	}}
-	record := FromManifest(manifest)
+	record := FromManifest(manifest, nil)
 	want := []File{
 		{Path: "README.md", State: Missed, Reason: "unsupported_ext", Detail: "the AI doesn't read this kind of file"},
 		{Path: "failed.go", State: Missed, Reason: "timeout", Detail: "the review ran out of time"},
@@ -126,11 +126,11 @@ func TestCompleteNeedsEveryFileAndASoundRun(t *testing.T) {
 		Completed: []session.CoverageItem{{Path: "a.go"}},
 		Excluded:  []session.ExcludedItem{{Path: "b.go", ExcludeReason: model.ExcludeDeleted}},
 	}}
-	if record := FromManifest(covered); !record.Complete {
+	if record := FromManifest(covered, nil); !record.Complete {
 		t.Errorf("record = %+v, want complete", record)
 	}
 	covered.RunFailure = &session.RunFailure{Classification: session.RunFailureInternal}
-	if record := FromManifest(covered); record.Complete {
+	if record := FromManifest(covered, nil); record.Complete {
 		t.Error("a failed run cannot vouch for its own list")
 	}
 	if record := New([]File{{Path: "a.go", State: CodeOnly}}); !record.Complete || record.Counts() != "0 reviewed, 1 checked by code only" {
@@ -157,6 +157,52 @@ func TestGapsPutFailuresBeforeRules(t *testing.T) {
 	}
 	if got := New(files).Gaps(2); !reflect.DeepEqual(got, want) {
 		t.Errorf("Gaps = %q\nwant %q", got, want)
+	}
+}
+
+func TestHiddenValuesKeepAFileUnfinished(t *testing.T) {
+	const check = "a value hidden from the AI could also be code, so check it yourself"
+	manifest := &session.RunManifest{Coverage: session.Coverage{
+		Completed: []session.CoverageItem{{Path: "done.sh"}, {Path: "fine.sh"}, {Path: "short.sh", Unfinished: session.UnfinishedCutShort}},
+		Reused:    []session.CoverageItem{{Path: "earlier.sh", OldPath: "old.sh"}},
+		Failed:    []session.CoverageItem{{Path: "failed.sh", Classification: session.FailureTimeout}},
+		Excluded:  []session.ExcludedItem{{Path: "gone.sh", ExcludeReason: model.ExcludeDeleted}},
+	}}
+	many := []int{1, 2, 3, 4, 5, 6, 7}
+	record := FromManifest(manifest, map[string][]int{
+		"done.sh": {12}, "short.sh": {3, 9}, "earlier.sh": many, "failed.sh": {1}, "gone.sh": {1},
+	})
+	want := []File{
+		{Path: "failed.sh", State: Missed, Reason: "timeout", Detail: "the review ran out of time"},
+		{Path: "done.sh", State: PartlyReviewed, Reason: "hidden_value", Detail: check + " (line 12)", Lines: []int{12}},
+		{Path: "earlier.sh", OldPath: "old.sh", State: PartlyReviewed, Reason: "hidden_value", Detail: check + " (lines 1, 2, 3, 4, 5 and 2 more)", Lines: many},
+		{Path: "short.sh", State: PartlyReviewed, Reason: "cut_short", Detail: "the review stopped before it finished; " + check + " (lines 3, 9)", Lines: []int{3, 9}},
+		{Path: "gone.sh", State: NotNeeded, Reason: "deleted", Detail: "deleted, so there is nothing left to read"},
+		{Path: "fine.sh", State: Reviewed},
+	}
+	if !reflect.DeepEqual(record.Files, want) || record.Complete {
+		t.Errorf("record = %+v\nwant %+v", record, want)
+	}
+	gaps := []string{
+		"the review ran out of time: failed.sh",
+		"the review stopped before it finished: short.sh",
+		check + ": done.sh (line 12), earlier.sh (lines 1, 2, 3, 4, 5 and 2 more) and 1 more",
+	}
+	if got := record.Gaps(2); !reflect.DeepEqual(got, gaps) {
+		t.Errorf("Gaps = %q\nwant %q", got, gaps)
+	}
+
+	var tracker Tracker
+	tracker.SetHidden("done.sh", []int{12})
+	tracker.SetHidden("fine.sh", nil)
+	for _, path := range []string{"done.sh", "fine.sh"} {
+		tracker.Set(For(path, ""))
+	}
+	if got := tracker.Record(); !reflect.DeepEqual(got.Files, []File{want[1], want[5]}) || got.Complete {
+		t.Errorf("tracked record = %+v", got)
+	}
+	if got := tracker.Unfinished("done.sh"); got != "" {
+		t.Errorf("Unfinished = %q, want none: a resumed run finds the lines again", got)
 	}
 }
 

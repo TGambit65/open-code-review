@@ -197,7 +197,8 @@ type Agent struct {
 	resumeInfo      *ResumeInfo
 	budgetExceeded  atomic.Bool // set when a token/tool-call budget gate stopped dispatch
 
-	providerExcluded []fileDecision // files left out before selection, for the record
+	providerExcluded []fileDecision   // files left out before selection, for the record
+	hiddenLines      map[string][]int // by path; see noteHiddenLines
 
 	fileGroups []FileGroup // semantic grouping result, stored for JSON output
 	changes    changeList
@@ -716,6 +717,8 @@ func (a *Agent) dispatchSubtasks(ctx context.Context) ([]model.LlmComment, error
 	defer func() {
 		telemetry.RecordReviewDuration(ctx, time.Since(startTime))
 	}()
+
+	a.noteHiddenLines(a.diffs)
 
 	// Pre-dispatch pass: freeze the coverage denominator before any reuse or
 	// concurrent dispatch. Register every dispatchable item (reused and

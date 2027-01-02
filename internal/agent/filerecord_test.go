@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/alibaba/open-code-review/internal/filerecord"
 	"github.com/alibaba/open-code-review/internal/llm"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/secretmask"
 	"github.com/alibaba/open-code-review/internal/session"
 )
 
@@ -195,6 +197,63 @@ func TestFileRecordKeepsTheParentsGapOnResume(t *testing.T) {
 	}
 	if got := a.FileRecord().Files[0]; got.State != filerecord.PartlyReviewed || got.Reason != filerecord.ReasonCutShort {
 		t.Errorf("file = %+v, want it still partly reviewed", got)
+	}
+}
+
+func TestFileRecordNamesLinesWithUnclearHiddenValues(t *testing.T) {
+	changes := []model.Diff{
+		{OldPath: "setup.sh", NewPath: "setup.sh", Insertions: 2, Deletions: 1, Diff: strings.Join([]string{
+			"diff --git a/setup.sh b/setup.sh", "--- a/setup.sh", "+++ b/setup.sh",
+			"@@ -1,2 +1,3 @@", " #!/bin/sh", "+x='", "+PASSWORD='b9c8;./other.sh;'x'", " done",
+			"@@ -20,2 +21,2 @@ run", " start", "-PASSWORD='old7;./check.sh;'", "+PASSWORD='Tr0ub4dor.3xyz'",
+			`\ No newline at end of file`, "",
+		}, "\n")},
+		{OldPath: "plain.sh", NewPath: "plain.sh", Diff: "@@ -1 +1 @@\n-old\n+PASSWORD='Tr0ub4dor.3xyz'\n", Insertions: 1, Deletions: 1},
+	}
+	done := &scriptedClient{answer: func(int) (*llm.ChatResponse, error) { return agentTaskDoneResponse(), nil }}
+	resume := func(t *testing.T) *session.ResumeState {
+		items := map[string]session.ResumeItem{}
+		for _, d := range changes {
+			fingerprint := reviewItemFingerprint(session.ReviewModeRange, d)
+			items[fingerprint] = session.ResumeItem{FilePath: d.NewPath, Fingerprint: fingerprint}
+		}
+		return &session.ResumeState{SessionID: "parent", ReviewMode: session.ReviewModeRange, Items: items}
+	}
+	for name, tt := range map[string]struct {
+		client llm.LLMClient
+		resume *session.ResumeState
+		lines  []int
+	}{
+		"reviewed":       {client: secretmask.Wrap(done), lines: []int{3, 22}},
+		"reused":         {client: secretmask.Wrap(done), resume: resume(t), lines: []int{3, 22}},
+		"nothing hidden": {client: done},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newManifestFlowAgentWithClient(t, changes, tt.resume, tt.client)
+			a.args.MaxConcurrency = 1
+			if tt.resume != nil {
+				var all []string
+				for fingerprint := range tt.resume.Items {
+					all = append(all, fingerprint)
+				}
+				seedParentManifest(t, a, all...)
+			}
+			if _, err := a.dispatchSubtasks(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if manifest := finishManifestFlow(t, a); tt.resume != nil && len(manifest.Coverage.Reused) != len(changes) {
+				t.Fatalf("coverage = %+v, want both files reused", manifest.Coverage)
+			}
+			for _, file := range a.FileRecord().Files {
+				lines := tt.lines
+				if file.Path == "plain.sh" {
+					lines = nil
+				}
+				if !slices.Equal(file.Lines, lines) || (file.State == filerecord.PartlyReviewed) != (len(lines) > 0) {
+					t.Errorf("file = %+v, want lines %v", file, lines)
+				}
+			}
+		})
 	}
 }
 

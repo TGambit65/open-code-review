@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -41,6 +42,7 @@ const (
 	ReasonCutShort     = string(session.UnfinishedCutShort)
 	ReasonLimitReached = string(session.UnfinishedLimit)
 	ReasonReviewRules  = string(session.UnfinishedRules)
+	ReasonHiddenValue  = "hidden_value"
 	ReasonNotStarted   = "not_started"
 	ReasonWaived       = "waived"
 	ReasonUnreadable   = "unreadable"
@@ -56,6 +58,9 @@ type File struct {
 	Reason string `json:"reason,omitempty"`
 	// Detail says the same for a person.
 	Detail string `json:"detail,omitempty"`
+	// Lines are those with a value that was hidden from the AI and could also be
+	// code, whatever the reason is.
+	Lines []int `json:"lines,omitempty"`
 }
 
 // Record lists every file of a run.
@@ -77,7 +82,13 @@ type meaning struct {
 	detail string
 }
 
-const followedRules = "the review follows these rules, so check the edit to them yourself"
+const (
+	followedRules = "the review follows these rules, so check the edit to them yourself"
+	hiddenValue   = "a value hidden from the AI could also be code, so check it yourself"
+
+	// namedLines keeps a file with many hidden values readable; Lines has all.
+	namedLines = 5
+)
 
 var exclusions = map[model.ExcludeReason]meaning{
 	model.ExcludeUserRule:          {LeftOut, "left out by your own rules"},
@@ -113,6 +124,7 @@ var reasons = map[string]meaning{
 	ReasonLimitReached: {PartlyReviewed, "the review reached its limit and wrapped up early"},
 	ReasonNotStarted:   {Missed, "the run stopped before reaching it"},
 	ReasonReviewRules:  {PartlyReviewed, followedRules},
+	ReasonHiddenValue:  {PartlyReviewed, hiddenValue},
 	ReasonWaived:       {LeftOut, "waived"},
 	ReasonUnreadable:   {Missed, "the file couldn't be read"},
 	ReasonNotRegular:   {NotNeeded, "a link or submodule, not a file of its own"},
@@ -144,6 +156,34 @@ func For(path, reason string) File {
 	}
 	known := reasons[reason]
 	return File{Path: path, State: known.state, Reason: reason, Detail: known.detail}
+}
+
+// withHidden adds the lines where a value was hidden that could also be code.
+// A file that was missed has to be read by a person anyway.
+func (f File) withHidden(lines []int) File {
+	if len(lines) == 0 || f.State != Reviewed && f.State != PartlyReviewed {
+		return f
+	}
+	if f.State == Reviewed {
+		f = File{Path: f.Path, OldPath: f.OldPath, State: PartlyReviewed, Reason: ReasonHiddenValue}
+	} else {
+		f.Detail += "; "
+	}
+	f.Lines = lines
+	f.Detail += hiddenValue + " " + f.where()
+	return f
+}
+
+func (f File) where() string {
+	word := "lines"
+	if len(f.Lines) == 1 {
+		word = "line"
+	}
+	names := make([]string, len(f.Lines))
+	for i, line := range f.Lines {
+		names[i] = strconv.Itoa(line)
+	}
+	return fmt.Sprintf("(%s %s)", word, nameSome(names, namedLines))
 }
 
 // New counts and sorts files. What was not covered comes first.
@@ -182,15 +222,16 @@ func rank(s State) int {
 // NotCovered counts the files whose review is missing or unfinished.
 func (r *Record) NotCovered() int { return r.Missed + r.PartlyReviewed }
 
-// FromManifest builds the record of a diff review.
-func FromManifest(m *session.RunManifest) *Record {
+// FromManifest builds the record of a diff review. hidden holds, by path, the
+// lines where a value was hidden from the AI that could also be code.
+func FromManifest(m *session.RunManifest, hidden map[string][]int) *Record {
 	if m == nil {
 		return nil
 	}
 	var files []File
 	add := func(f File, oldPath string) {
 		f.OldPath = oldPath
-		files = append(files, f)
+		files = append(files, f.withHidden(hidden[f.Path]))
 	}
 	for _, item := range m.Coverage.Completed {
 		add(For(item.Path, string(item.Unfinished)), item.OldPath)
@@ -266,20 +307,31 @@ func (r *Record) Gaps(limit int) []string {
 		paths  []string
 	}
 	var groups []*group
+	add := func(detail, path string, byRule int) {
+		at := slices.IndexFunc(groups, func(g *group) bool { return g.detail == detail })
+		if at < 0 {
+			at = len(groups)
+			groups = append(groups, &group{detail: detail, byRule: byRule})
+		}
+		groups[at].paths = append(groups[at].paths, path)
+	}
 	for _, f := range r.Files {
 		if f.State != Missed && f.State != PartlyReviewed {
 			continue
 		}
-		at := slices.IndexFunc(groups, func(g *group) bool { return g.detail == f.Detail })
-		if at < 0 {
-			at = len(groups)
-			byRule := 0
-			if model.ExcludeReason(f.Reason).IsExclusion() {
-				byRule = 1
+		detail := f.Detail
+		if len(f.Lines) > 0 {
+			add(hiddenValue, f.Path+" "+f.where(), 0)
+			if f.Reason == ReasonHiddenValue {
+				continue
 			}
-			groups = append(groups, &group{detail: f.Detail, byRule: byRule})
+			detail = reasons[f.Reason].detail
 		}
-		groups[at].paths = append(groups[at].paths, f.Path)
+		byRule := 0
+		if model.ExcludeReason(f.Reason).IsExclusion() {
+			byRule = 1
+		}
+		add(detail, f.Path, byRule)
 	}
 	slices.SortStableFunc(groups, func(a, b *group) int {
 		return cmp.Or(cmp.Compare(a.byRule, b.byRule), cmp.Compare(len(a.paths), len(b.paths)))
@@ -293,8 +345,20 @@ func (r *Record) Gaps(limit int) []string {
 
 // Tracker collects records while a run is going. It is safe for concurrent use.
 type Tracker struct {
-	mu    sync.Mutex
-	files map[string]File
+	mu     sync.Mutex
+	files  map[string]File
+	hidden map[string][]int
+}
+
+// SetHidden records the lines of path where a value was hidden from the AI that
+// could also be code.
+func (t *Tracker) SetHidden(path string, lines []int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.hidden == nil {
+		t.hidden = map[string][]int{}
+	}
+	t.hidden[path] = lines
 }
 
 // Set records f, replacing what was known about its path.
@@ -326,7 +390,7 @@ func (t *Tracker) Record() *Record {
 	}
 	files := make([]File, 0, len(t.files))
 	for _, f := range t.files {
-		files = append(files, f)
+		files = append(files, f.withHidden(t.hidden[f.Path]))
 	}
 	return New(files)
 }

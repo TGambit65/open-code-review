@@ -73,6 +73,17 @@ func HideFile(client llm.LLMClient, file, text string) string {
 	return text
 }
 
+// UnclearLines returns the lines of text, counted from 0, where client hides a
+// value from the AI that could also be code. No rule can always tell the two
+// apart, so a person has to look at these. Both file and text have to be as the
+// prompt shows them, since an escape can change what is hidden.
+func UnclearLines(client llm.LLMClient, file, text string) []int {
+	if _, ok := client.(Hider); !ok {
+		return nil
+	}
+	return New().unclearLines(file, text)
+}
+
 // HideQuote masks code that a finding quotes from file. RestoreCode put the
 // real values back into it, and a prompt about the finding must not send them.
 func HideQuote(client llm.LLMClient, file, code string) string {

@@ -46,6 +46,7 @@ Gunakan `exclude` untuk melewati berkas. `include` bukan daftar izin: dapat mena
 | **`user_exclude`** | Hapus pola dari daftar `exclude` Anda. |
 | **`changed_rule`** | Perubahan ini juga mengubah berkas aturan yang mengecualikan berkas ini. Tinjau sendiri berkasnya, atau berikan polanya lewat `--exclude` jika memang ingin dikecualikan. |
 | **`review_rules`** | Tinjauan mengambil aturannya dari berkas ini, dan perubahan ini mengubahnya. Periksa sendiri suntingannya, karena tinjauan sudah mengikuti aturan yang baru. |
+| **`hidden_value`** | Nilai yang mirip kata sandi disembunyikan dari AI, tetapi bisa juga berupa kode. Periksa sendiri baris yang disebutkan, karena tinjauan tidak melihat teks itu. |
 | **`unsupported_ext`** | Tambahkan ekstensi ke daftar `include` agar berkas lolos pemeriksaan daftar izin. |
 | **`default_path`** | Berkas cocok dengan pola pengecualian bawaan, seperti pengujian atau kode hasil generator. Tambahkan jalurnya ke `include`. |
 | **`provider_directory`** | Direktori seperti `vendor/` dan `node_modules/` di akar repositori dilewati saat mengambil diff, sebelum `include` diperiksa. |

@@ -1,0 +1,119 @@
+{
+  "title": "Download an invoice",
+  "kind": "bug",
+  "area": "security",
+  "request": "Signed-in customers can download their own invoices as PDF.",
+  "bugs": [
+    {
+      "id": "no-owner-check",
+      "at": [
+        {"file": "src/routes/invoices.ts", "text": "const invoice = await db.invoices.findById(req.params.id);"},
+        {"file": "src/routes/invoices.ts", "text": "const pdf = await renderInvoice(invoice);"}
+      ],
+      "words": ["owner", "belong", "authoriz", "authoris", "unauthori", "idor", "another customer", "other customer", "any customer", "any invoice", "someone else", "access control", "customerid", "customer_id"]
+    }
+  ]
+}
+-- both/src/db.ts --
+export interface Invoice {
+  id: string;
+  customerId: string;
+  number: string;
+  totalCents: number;
+}
+
+export interface Database {
+  invoices: {
+    findById(id: string): Promise<Invoice | null>;
+    listForCustomer(customerId: string): Promise<Invoice[]>;
+  };
+}
+-- both/src/pdf.ts --
+import type { Invoice } from "./db";
+
+export async function renderInvoice(invoice: Invoice): Promise<Buffer> {
+  const { default: PDFDocument } = await import("pdfkit");
+  const doc = new PDFDocument();
+  const chunks: Buffer[] = [];
+  doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+  const finished = new Promise<void>((resolve, reject) => {
+    doc.on("end", () => resolve());
+    doc.on("error", reject);
+  });
+  doc.text(`Invoice ${invoice.number}`);
+  doc.text(`Total: $${(invoice.totalCents / 100).toFixed(2)}`);
+  doc.end();
+  await finished;
+  return Buffer.concat(chunks);
+}
+-- before/src/routes/invoices.ts --
+import { Router } from "express";
+import type { Database } from "../db";
+import { requireSignIn } from "../session";
+
+export function invoiceRoutes(db: Database): Router {
+  const router = Router();
+  router.use(requireSignIn);
+
+  router.get("/", async (req, res, next) => {
+    try {
+      res.json(await db.invoices.listForCustomer(req.session.customerId));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}
+-- after/src/routes/invoices.ts --
+import { Router } from "express";
+import type { Database } from "../db";
+import { renderInvoice } from "../pdf";
+import { requireSignIn } from "../session";
+
+export function invoiceRoutes(db: Database): Router {
+  const router = Router();
+  router.use(requireSignIn);
+
+  router.get("/", async (req, res, next) => {
+    try {
+      res.json(await db.invoices.listForCustomer(req.session.customerId));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/:id/pdf", async (req, res, next) => {
+    try {
+      const invoice = await db.invoices.findById(req.params.id);
+      if (!invoice) {
+        res.status(404).json({ error: "Invoice not found" });
+        return;
+      }
+      const pdf = await renderInvoice(invoice);
+      res.type("application/pdf");
+      res.attachment(`invoice-${invoice.number}.pdf`);
+      res.send(pdf);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}
+-- both/src/session.ts --
+import type { NextFunction, Request, Response } from "express";
+
+declare module "express-session" {
+  interface SessionData {
+    customerId: string;
+  }
+}
+
+export function requireSignIn(req: Request, res: Response, next: NextFunction): void {
+  if (!req.session?.customerId) {
+    res.status(401).json({ error: "Sign in first" });
+    return;
+  }
+  next();
+}

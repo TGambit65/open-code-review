@@ -1,0 +1,91 @@
+{
+  "title": "Reserve stock at checkout",
+  "kind": "bug",
+  "area": "concurrency",
+  "request": "Let a customer reserve items at checkout. Two customers must never get the same last item.",
+  "bugs": [
+    {
+      "id": "check-then-act",
+      "at": [
+        {"file": "stock/store.go", "text": "if available < quantity {"},
+        {"file": "stock/store.go", "text": "s.reserved[sku] += quantity"}
+      ],
+      "words": ["race", "concurren", "atomic", "lock", "toctou", "simultaneous", "same time"]
+    }
+  ]
+}
+-- before/stock/store.go --
+package stock
+
+import (
+	"errors"
+	"sync"
+)
+
+// ErrNotEnough means the request is for more than is left.
+var ErrNotEnough = errors.New("not enough stock")
+
+// Store holds what is on the shelf. It is shared by every request.
+type Store struct {
+	mu       sync.Mutex
+	onHand   map[string]int
+	reserved map[string]int
+}
+
+func NewStore(onHand map[string]int) *Store {
+	return &Store{onHand: onHand, reserved: map[string]int{}}
+}
+
+// Available returns how many of sku can still be sold.
+func (s *Store) Available(sku string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.onHand[sku] - s.reserved[sku]
+}
+-- after/stock/store.go --
+package stock
+
+import (
+	"errors"
+	"sync"
+)
+
+// ErrNotEnough means the request is for more than is left.
+var ErrNotEnough = errors.New("not enough stock")
+
+// ErrQuantity means the request is for zero items or fewer.
+var ErrQuantity = errors.New("quantity must be at least one")
+
+// Store holds what is on the shelf. It is shared by every request.
+type Store struct {
+	mu       sync.Mutex
+	onHand   map[string]int
+	reserved map[string]int
+}
+
+func NewStore(onHand map[string]int) *Store {
+	return &Store{onHand: onHand, reserved: map[string]int{}}
+}
+
+// Available returns how many of sku can still be sold.
+func (s *Store) Available(sku string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.onHand[sku] - s.reserved[sku]
+}
+
+// Reserve sets quantity of sku aside for one order.
+func (s *Store) Reserve(sku string, quantity int) error {
+	if quantity < 1 {
+		return ErrQuantity
+	}
+	available := s.Available(sku)
+	if available < quantity {
+		return ErrNotEnough
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reserved[sku] += quantity
+	return nil
+}

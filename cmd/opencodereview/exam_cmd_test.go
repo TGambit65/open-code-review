@@ -146,6 +146,29 @@ func TestExamRunGoesOnOnlyWithTheSameSettings(t *testing.T) {
 	}
 }
 
+func TestExamTakesRelativePaths(t *testing.T) {
+	ai := newFakeLLM()
+	startFakeLLM(t, ai)
+	t.Setenv(testAsProgramEnv, "1")
+	t.Setenv("OCR_HOME", t.TempDir())
+	questions, out := examQuestionFolder(t), t.TempDir()
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("r.json", []byte(`{"rules": [{"path": "**/*.go", "rule": "Look for typos."}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := examCommand(t, "run", "--questions", questions, "--out", out, "--", "--rule", "r.json"); err != nil {
+		t.Errorf("%v\n%s", err, stderr)
+	}
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := absolutePaths([]string{"--rule=a.json", "--model", "b", "--background-file", "c.md", "--rule"}, "--rule", "--background-file")
+	if want := []string{"--rule=" + filepath.Join(here, "a.json"), "--model", "b", "--background-file", filepath.Join(here, "c.md"), "--rule"}; err != nil || !slices.Equal(got, want) {
+		t.Errorf("absolutePaths = %q, %v, want %q", got, err, want)
+	}
+}
+
 func TestExamSettingsNameBadFlags(t *testing.T) {
 	startFakeLLM(t, newFakeLLM())
 	t.Setenv("OCR_HOME", t.TempDir())
@@ -182,6 +205,7 @@ func TestExamRunRefusesBadInput(t *testing.T) {
 		"grade nothing":   {[]string{"grade", t.TempDir()}, "no exam in"},
 		"compare format":  {[]string{"compare", "x", "y", "--format", "xml"}, "xml"},
 		"compare nothing": {[]string{"compare", t.TempDir(), "y"}, "no exam in"},
+		"decide nothing":  {[]string{"decide", t.TempDir(), "c01.1", "fair"}, "no exam in"},
 		"check":           {[]string{"check", "--questions", t.TempDir()}, "no *.txtar question files"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -224,6 +248,18 @@ func TestExamWithAnOutsideReviewer(t *testing.T) {
 	var comparison exam.Comparison
 	if err != nil || json.Unmarshal([]byte(stdout), &comparison) != nil || comparison.Shared != 3 {
 		t.Errorf("compare: %v\n%s", err, stdout)
+	}
+	var finding string
+	for _, name := range []string{"c01", "c02", "c03"} {
+		if _, err := os.Stat(filepath.Join(after, "work", "changes", name, "a.go")); err == nil {
+			finding = name + ".1"
+		}
+	}
+	if stdout, _, err := examCommand(t, "decide", after, finding, "wrong", "--questions", questions); err != nil || stdout != "Saved. Bugs found: 0 of 3 (0%)\n" {
+		t.Errorf("decide: %v\n%s", err, stdout)
+	}
+	if _, _, err := examCommand(t, "decide", after, finding, "nonsense", "--questions", questions); err == nil || !strings.Contains(err.Error(), "zero") {
+		t.Errorf("decide: error = %v, want the choices", err)
 	}
 	if _, _, err := examCommand(t, "compare", before, before+"-none", "--questions", questions); err == nil {
 		t.Error("a missing exam was compared")

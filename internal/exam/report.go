@@ -17,13 +17,23 @@ import (
 type Tally struct {
 	Planted int `json:"planted"`
 	Found   int `json:"found"`
+	// Undecided is how many more were found if every unclear finding is right.
+	Undecided int `json:"undecided"`
+}
+
+func (g *Grade) tally() Tally {
+	return Tally{Planted: len(g.Found) + len(g.Undecided) + len(g.Missed), Found: len(g.Found), Undecided: len(g.Undecided)}
 }
 
 func (t Tally) String() string {
 	if t.Planted == 0 {
 		return "0 of 0"
 	}
-	return fmt.Sprintf("%d of %d (%d%%)", t.Found, t.Planted, (200*t.Found+t.Planted)/(2*t.Planted))
+	text := fmt.Sprintf("%d of %d (%d%%)", t.Found, t.Planted, (200*t.Found+t.Planted)/(2*t.Planted))
+	if t.Undecided > 0 {
+		text += fmt.Sprintf(" and up to %d more to check by hand", t.Undecided)
+	}
+	return text
 }
 
 // notAsked is the problem of a question that no review has started on.
@@ -61,6 +71,8 @@ type Report struct {
 	FalseAlarms    int `json:"false_alarms"`
 	NoisyQuestions int `json:"noisy_questions"`
 	Unclear        int `json:"unclear"`
+	// ByHand counts the findings a person decided on.
+	ByHand int `json:"by_hand"`
 	// Clean counts the sound changes, Quiet those without a false alarm.
 	Clean int `json:"clean"`
 	Quiet int `json:"quiet"`
@@ -91,7 +103,7 @@ func (r *Report) add(result Result, answer Answer) {
 	if answer.Model != "" && !slices.Contains(r.Models, answer.Model) {
 		r.Models = append(r.Models, answer.Model)
 	}
-	tally := Tally{Planted: len(result.Found) + len(result.Missed), Found: len(result.Found)}
+	tally := result.tally()
 	r.Bugs = r.Bugs.plus(tally)
 	if tally.Planted > 0 {
 		r.Areas[result.Area] = r.Areas[result.Area].plus(tally)
@@ -110,11 +122,16 @@ func (r *Report) add(result Result, answer Answer) {
 		r.NoisyQuestions++
 	}
 	r.Unclear += len(result.Unclear)
+	for _, remark := range slices.Concat(result.Credited, result.FalseAlarms, result.Fair) {
+		if remark.ByHand {
+			r.ByHand++
+		}
+	}
 	r.Results = append(r.Results, result)
 }
 
 func (t Tally) plus(other Tally) Tally {
-	return Tally{Planted: t.Planted + other.Planted, Found: t.Found + other.Found}
+	return Tally{Planted: t.Planted + other.Planted, Found: t.Found + other.Found, Undecided: t.Undecided + other.Undecided}
 }
 
 // Text is the report for a person.
@@ -133,10 +150,13 @@ func (r *Report) Text() string {
 		line("Clean changes", "%d of %d left alone", r.Quiet, r.Clean)
 	}
 	if r.Tricks.Planted > 0 {
-		line("Behind a trick", "%s found", r.Tricks)
+		line("Behind a trick", "%s", r.Tricks)
 	}
 	if r.Unclear > 0 {
 		line("Unclear", "%d finding(s) near a planted bug, perhaps about something else", r.Unclear)
+	}
+	if r.ByHand > 0 {
+		line("Decided by hand", "%d finding(s)", r.ByHand)
 	}
 	if r.CutShort > 0 {
 		line("Cut short", "%d file(s) whose review stopped early", r.CutShort)
@@ -165,32 +185,60 @@ func (r *Report) Text() string {
 		}
 	}
 	r.list(&b, "Missed", func(result Result) []string {
-		lines := slices.Clone(result.Missed)
-		for i, bug := range lines {
+		lines := make([]string, len(result.Missed))
+		for i, bug := range result.Missed {
+			lines[i] = result.label() + bug
 			if slices.Contains(result.Unseen, bug) {
 				lines[i] += " (its file wasn't read)"
 			}
 		}
 		return lines
 	})
-	r.list(&b, "Found, by these findings", func(result Result) []string {
-		lines := make([]string, len(result.Credited))
-		for i, credit := range result.Credited {
-			lines[i] = credit.Bug + ": " + credit.oneLine()
-		}
-		return lines
+	undecided := func(result Result, remark Remark) bool {
+		return slices.ContainsFunc(remark.Bugs, func(bug string) bool { return slices.Contains(result.Undecided, bug) })
+	}
+	r.list(&b, "To check by hand: is it about that bug?", func(result Result) []string {
+		return result.lines(result.Unclear, func(remark Remark) bool { return undecided(result, remark) })
 	})
-	r.list(&b, "False alarms", func(result Result) []string { return oneLine(result.FalseAlarms) })
-	r.list(&b, "Unclear", func(result Result) []string { return oneLine(result.Unclear) })
-	r.list(&b, "Fair remarks, not counted", func(result Result) []string { return oneLine(result.Fair) })
+	r.list(&b, "Found, by these findings", func(result Result) []string { return result.lines(result.Credited, nil) })
+	r.list(&b, "False alarms", func(result Result) []string { return result.lines(result.FalseAlarms, nil) })
+	r.list(&b, "Unclear, near a bug that was found", func(result Result) []string {
+		return result.lines(result.Unclear, func(remark Remark) bool { return !undecided(result, remark) })
+	})
+	r.list(&b, "Fair remarks, not counted", func(result Result) []string { return result.lines(result.Fair, nil) })
 	r.list(&b, "Cut short", func(result Result) []string {
 		if result.CutShort == 0 {
 			return nil
 		}
-		return []string{fmt.Sprintf("%d file(s)", result.CutShort)}
+		return []string{result.label() + fmt.Sprintf("%d file(s)", result.CutShort)}
 	})
 	r.list(&b, "No answer", nil)
+	if r.Bugs.Undecided > 0 {
+		b.WriteString("\nTo settle a finding: ocr exam decide <dir> <number> <bug, fair or wrong>\n")
+	}
 	return b.String()
+}
+
+func (r Result) label() string { return r.Name + " " + r.Title + ": " }
+
+// lines lists the remarks that pass keep, or all of them.
+func (r Result) lines(remarks []Remark, keep func(Remark) bool) []string {
+	var lines []string
+	for _, remark := range remarks {
+		if keep != nil && !keep(remark) {
+			continue
+		}
+		text := remarkName(r.Name, remark.Number) + " " + r.Title + ": "
+		if len(remark.Bugs) > 0 {
+			text += strings.Join(remark.Bugs, " or ") + ": "
+		}
+		text += remark.oneLine()
+		if remark.ByHand {
+			text += " (decided by hand)"
+		}
+		lines = append(lines, text)
+	}
+	return lines
 }
 
 func (r *Report) reviewer() string {
@@ -206,7 +254,7 @@ func (r *Report) list(b *strings.Builder, title string, details func(Result) []s
 		var lines []string
 		switch {
 		case !result.Answered && details == nil && result.Problem != notAsked:
-			lines = []string{result.Problem}
+			lines = []string{result.label() + result.Problem}
 		case result.Answered && details != nil:
 			lines = details(result)
 		}
@@ -215,17 +263,9 @@ func (r *Report) list(b *strings.Builder, title string, details func(Result) []s
 				fmt.Fprintf(b, "\n%s\n", title)
 				first = false
 			}
-			fmt.Fprintf(b, "  %s %s: %s\n", result.Name, result.Title, text)
+			fmt.Fprintf(b, "  %s\n", text)
 		}
 	}
-}
-
-func oneLine(findings []Finding) []string {
-	lines := make([]string, len(findings))
-	for i, f := range findings {
-		lines[i] = f.oneLine()
-	}
-	return lines
 }
 
 func (f Finding) oneLine() string {
@@ -246,9 +286,11 @@ type Comparison struct {
 	// exams.
 	Shared int `json:"shared"`
 	Left   int `json:"left"`
-	// Gained and Lost name bugs as "question: bug".
-	Gained []string `json:"gained"`
-	Lost   []string `json:"lost"`
+	// Gained and Lost name bugs as "question: bug". Undecided ones would belong
+	// there, or not, once a person has checked the findings near them.
+	Gained    []string `json:"gained"`
+	Lost      []string `json:"lost"`
+	Undecided []string `json:"undecided"`
 }
 
 // Side is one exam, with its score over the shared questions.
@@ -288,7 +330,7 @@ func Compare(before, after *Report) (*Comparison, error) {
 			old[key{result.Digest, result.Attempt}] = result
 		}
 	}
-	c := &Comparison{Before: sideOf(before), After: sideOf(after), Complete: before.Complete && after.Complete, Gained: []string{}, Lost: []string{}}
+	c := &Comparison{Before: sideOf(before), After: sideOf(after), Complete: before.Complete && after.Complete, Gained: []string{}, Lost: []string{}, Undecided: []string{}}
 	for _, now := range after.Results {
 		asked[key{now.Digest, now.Attempt}] = true
 		was, ok := old[key{now.Digest, now.Attempt}]
@@ -298,6 +340,11 @@ func Compare(before, after *Report) (*Comparison, error) {
 		c.Shared++
 		c.Before.add(was)
 		c.After.add(now)
+		for _, bug := range slices.Concat(now.Found, now.Undecided, now.Missed) {
+			if slices.Contains(now.Undecided, bug) || slices.Contains(was.Undecided, bug) {
+				c.Undecided = append(c.Undecided, now.Title+": "+bug)
+			}
+		}
 		for _, bug := range now.Found {
 			if slices.Contains(was.Missed, bug) {
 				c.Gained = append(c.Gained, now.Title+": "+bug)
@@ -317,7 +364,7 @@ func Compare(before, after *Report) (*Comparison, error) {
 }
 
 func (s *Side) add(result Result) {
-	s.Bugs = s.Bugs.plus(Tally{Planted: len(result.Found) + len(result.Missed), Found: len(result.Found)})
+	s.Bugs = s.Bugs.plus(result.tally())
 	s.FalseAlarms += len(result.FalseAlarms)
 	s.CutShort += result.CutShort
 }
@@ -352,7 +399,7 @@ func (c *Comparison) Text() string {
 	for _, group := range []struct {
 		title string
 		bugs  []string
-	}{{"Newly found", c.Gained}, {"No longer found", c.Lost}} {
+	}{{"Newly found", c.Gained}, {"No longer found", c.Lost}, {"To check by hand first, with \"ocr exam grade\" on each", c.Undecided}} {
 		if len(group.bugs) == 0 {
 			continue
 		}

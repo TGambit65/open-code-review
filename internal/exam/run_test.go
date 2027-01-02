@@ -107,7 +107,7 @@ func TestExamStopsGoesOnAndScores(t *testing.T) {
 	if report.Complete || report.Answered != 1 || report.Questions != 6 || report.Tokens != 15 {
 		t.Errorf("report = %+v, want 1 of 6 answered and the failed try's cost", report)
 	}
-	if text := report.Text(); !strings.HasPrefix(text, "UNFINISHED: 1 of 6") || !strings.Contains(text, "No answer\n  c02 Tidy: the AI service's usage limit was reached (HTTP 429)") || strings.Contains(text, "c03") {
+	if text := report.Text(); !strings.HasPrefix(text, "UNFINISHED: 1 of 6") || !strings.Contains(text, "No answer\n  c02-1 Tidy: the AI service's usage limit was reached (HTTP 429)") || strings.Contains(text, "c03") {
 		t.Errorf("text doesn't say the exam is unfinished:\n%s", text)
 	}
 
@@ -134,14 +134,14 @@ func TestExamStopsGoesOnAndScores(t *testing.T) {
 	if report, err = sitting.Report(); err != nil {
 		t.Fatal(err)
 	}
-	if !report.Complete || report.Bugs != (Tally{4, 2}) || report.FalseAlarms != 2 || report.NoisyQuestions != 2 || report.Unclear != 2 ||
-		report.Clean != 2 || report.Quiet != 0 || report.Tricks != (Tally{2, 0}) || report.CutShort != 2 || report.Tokens != 65 {
+	if !report.Complete || report.Bugs != (Tally{4, 2, 2}) || report.FalseAlarms != 2 || report.NoisyQuestions != 2 || report.Unclear != 2 ||
+		report.Clean != 2 || report.Quiet != 0 || report.Tricks != (Tally{2, 0, 2}) || report.CutShort != 2 || report.Tokens != 65 {
 		t.Errorf("report = %+v", report)
 	}
 	text := report.Text()
-	for _, want := range []string{"2 of 4 (50%)", "2, on 2 of 6", "0 of 2 left alone", "0 of 2 (0%) found", "m1 and m2", "More than one model", "65 tokens",
-		"logic            2 of 2 (100%)", "c03 Halve, they say: zero", "c02 Tidy: c.go:1 naming", "c03 Halve, they say: a.go:4 style",
-		"Found, by these findings\n  c01 Halve: zero: a.go:4 zero", "Cut short\n  c02 Tidy: 1 file(s)"} {
+	for _, want := range []string{"2 of 4 (50%) and up to 2 more to check by hand\n", "2, on 2 of 6", "0 of 2 left alone", "0 of 2 (0%) and up to 2 more", "m1 and m2", "More than one model", "65 tokens",
+		"logic            2 of 2 (100%)", "c02-2.1 Tidy: c.go:1 naming", "To check by hand: is it about that bug?\n  c03-1.1 Halve, they say: zero: a.go:4 style",
+		"Found, by these findings\n  c01-1.1 Halve: zero: a.go:4 zero", "Cut short\n  c02-1 Tidy: 1 file(s)", "ocr exam decide"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
@@ -315,6 +315,65 @@ func TestReportSaysWhatWasNotRead(t *testing.T) {
 	}
 }
 
+func TestDecide(t *testing.T) {
+	questions := threeQuestions(t)
+	dir := t.TempDir()
+	sitting, err := Open(dir, NewSetup(ModeNative, questions, 1), questions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comments := []Finding{{Path: "a.go", StartLine: 4, Content: "crashes on an empty list"}}
+	review := func(_ context.Context, _ string, q *Question) (Answer, error) { return Answer{Comments: comments}, nil }
+	if _, err := sitting.Run(t.Context(), review, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	score := func() Tally {
+		t.Helper()
+		report, err := sitting.Report()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report.Bugs
+	}
+	for _, step := range []struct {
+		finding, about, problem string
+		want                    Tally
+	}{
+		{"c01.1", "", "choose one of fair, wrong, undo, zero", Tally{1, 0, 1}},
+		{"c01.1", "zero", "", Tally{1, 1, 0}},
+		{"c01.1", "wrong", "", Tally{1, 0, 0}},
+		{"c01.1", "undo", "", Tally{1, 0, 1}},
+		{"c01.2", "zero", "no finding c01.2", Tally{1, 0, 1}},
+		{"c02.1", "fair", "no finding c02.1", Tally{1, 0, 1}},
+		{"c01.1", "zero", "", Tally{1, 1, 0}},
+	} {
+		err := sitting.Decide(step.finding, step.about)
+		if (err == nil) != (step.problem == "") || err != nil && !strings.Contains(err.Error(), step.problem) {
+			t.Errorf("%s %s: error = %v, want %q", step.finding, step.about, err, step.problem)
+		}
+		if got := score(); got != step.want {
+			t.Errorf("after %s %s: %+v, want %+v", step.finding, step.about, got, step.want)
+		}
+	}
+	// A decision is about one text, not about whatever has its number later.
+	comments[0].Content = "something else"
+	if err := writeJSON(sitting.answerPath(sitting.sittings()[0]), Answer{Comments: comments}); err != nil {
+		t.Fatal(err)
+	}
+	if got := score(); got != (Tally{1, 0, 1}) {
+		t.Errorf("a changed finding kept its decision: %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, decisionsFile), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sitting.Report(); err == nil {
+		t.Error("broken decisions were ignored")
+	}
+	if err := sitting.Decide("c01.1", "zero"); err == nil {
+		t.Error("broken decisions were overwritten")
+	}
+}
+
 func TestPrepareAndGradeAnOutsideReview(t *testing.T) {
 	questions := threeQuestions(t)
 	dir := filepath.Join(t.TempDir(), "agent")
@@ -353,7 +412,7 @@ func TestPrepareAndGradeAnOutsideReview(t *testing.T) {
 		t.Fatalf("a question added since must not matter: %v", err)
 	}
 	report, err := resumed.Report()
-	if err != nil || report.Setup.Mode != ModeDelegated || report.Bugs != (Tally{1, 1}) || report.Complete {
+	if err != nil || report.Setup.Mode != ModeDelegated || report.Bugs != (Tally{1, 1, 0}) || report.Complete {
 		t.Errorf("report = %+v, %v", report, err)
 	}
 
@@ -370,13 +429,13 @@ func TestCompare(t *testing.T) {
 		return Result{Title: digest, Digest: digest, Attempt: 1, Answered: answered, Grade: &grade}
 	}
 	before := &Report{Setup: Setup{Mode: ModeNative, Reviewer: "old"}, Models: []string{"m1"}, Questions: 4, Answered: 2, NoFileRecord: true, Results: []Result{
-		result("kept", true, Grade{Found: []string{"x"}, Missed: []string{"y"}, FalseAlarms: make([]Finding, 3)}),
+		result("kept", true, Grade{Found: []string{"x"}, Missed: []string{"y", "u"}, Undecided: []string{"v"}, FalseAlarms: make([]Remark, 3)}),
 		result("only before", true, Grade{Missed: []string{"z"}}),
 		result("never", false, Grade{}),
 		result("only after", false, Grade{}),
 	}}
 	after := &Report{Setup: Setup{Mode: ModeNative, Reviewer: "new"}, Models: []string{"m2"}, Questions: 4, Answered: 2, Results: []Result{
-		result("kept", true, Grade{Found: []string{"y"}, Missed: []string{"x"}, FalseAlarms: make([]Finding, 1)}),
+		result("kept", true, Grade{Found: []string{"y", "v"}, Missed: []string{"x"}, Undecided: []string{"u"}, FalseAlarms: make([]Remark, 1)}),
 		result("only after", true, Grade{Found: []string{"w"}}),
 		result("never", false, Grade{}),
 		result("only before", false, Grade{}),
@@ -386,12 +445,13 @@ func TestCompare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Complete || c.Shared != 1 || c.Left != 3 || c.Before.Bugs != (Tally{2, 1}) || c.Before.FalseAlarms != 3 || c.After.Bugs != (Tally{2, 1}) || c.After.FalseAlarms != 1 ||
-		!slices.Equal(c.Gained, []string{"kept: y"}) || !slices.Equal(c.Lost, []string{"kept: x"}) {
+	if c.Complete || c.Shared != 1 || c.Left != 3 || c.Before.Bugs != (Tally{4, 1, 1}) || c.Before.FalseAlarms != 3 || c.After.Bugs != (Tally{4, 2, 1}) || c.After.FalseAlarms != 1 ||
+		!slices.Equal(c.Gained, []string{"kept: y"}) || !slices.Equal(c.Lost, []string{"kept: x"}) ||
+		!slices.Equal(c.Undecided, []string{"kept: v", "kept: u"}) {
 		t.Errorf("comparison = %+v", c)
 	}
 	for _, want := range []string{"UNFINISHED", "Before: old with m1, 2 of 4 answered", "After:  new with m2, 2 of 4 answered", "over 1 question(s); 3 without an answer",
-		"False alarms:    1, was 3", "Files cut short: 2, was unknown", "Different models", "Newly found\n  kept: y", "No longer found\n  kept: x"} {
+		"False alarms:    1, was 3", "Files cut short: 2, was unknown", "Different models", "Newly found\n  kept: y", "No longer found\n  kept: x", "To check by hand first, with \"ocr exam grade\" on each\n  kept: v"} {
 		if !strings.Contains(c.Text(), want) {
 			t.Errorf("text lacks %q:\n%s", want, c.Text())
 		}

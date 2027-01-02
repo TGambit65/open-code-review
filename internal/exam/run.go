@@ -31,6 +31,8 @@ const (
 const (
 	setupFile = "exam.json"
 	lockFile  = "exam.lock"
+	// decisionsFile holds what a person said about single findings.
+	decisionsFile = "decisions.json"
 	// An outside reviewer sees these, so they don't speak of an exam.
 	workDir    = "work"
 	changesDir = "changes"
@@ -193,12 +195,15 @@ func (e *Exam) sittings() []sitting {
 	return all
 }
 
-func (e *Exam) answerPath(s sitting) string {
-	name := publicName(s.index)
+func (e *Exam) name(s sitting) string {
 	if e.setup.Repeat > 1 {
-		name = fmt.Sprintf("%s-%d", name, s.attempt+1)
+		return fmt.Sprintf("%s-%d", publicName(s.index), s.attempt+1)
 	}
-	return filepath.Join(e.work(), resultsDir, name+".json")
+	return publicName(s.index)
+}
+
+func (e *Exam) answerPath(s sitting) string {
+	return filepath.Join(e.work(), resultsDir, e.name(s)+".json")
 }
 
 // answer reads one answer, or returns nil when there is none. One that can't be
@@ -386,13 +391,87 @@ func writeJSON(path string, value any) error {
 	return os.Rename(partial, path)
 }
 
+// decision is what a person said of one finding. It holds for that text only.
+type decision struct {
+	About   string  `json:"about"`
+	Finding Finding `json:"finding"`
+}
+
+func (e *Exam) decisions() (map[string]decision, error) {
+	path := filepath.Join(e.dir, decisionsFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]decision{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]decision{}
+	if err := json.Unmarshal(data, &all); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return all, nil
+}
+
+// undo takes a decision back.
+const undo = "undo"
+
+func remarkName(sitting string, number int) string { return fmt.Sprintf("%s.%d", sitting, number) }
+
+// Decide records what one finding is about: a planted bug by its id, "fair",
+// "wrong", or "undo" to leave it to the words again. The finding is named as in
+// the report, such as "c07.2".
+func (e *Exam) Decide(finding, about string) error {
+	unlock, err := lock(filepath.Join(e.dir, lockFile))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	all, err := e.decisions()
+	if err != nil {
+		return err
+	}
+	for _, s := range e.sittings() {
+		answer, err := e.answer(s)
+		if err != nil {
+			return err
+		}
+		if answer == nil || answer.Problem != "" {
+			continue
+		}
+		for i, f := range answer.Comments {
+			if remarkName(e.name(s), i+1) != finding {
+				continue
+			}
+			choices := []string{aboutFair, aboutWrong, undo}
+			for _, bug := range e.questions[s.index].Bugs {
+				choices = append(choices, bug.ID)
+			}
+			if !slices.Contains(choices, about) {
+				return fmt.Errorf("%s can't be %q: choose one of %s", finding, about, strings.Join(choices, ", "))
+			}
+			if about == undo {
+				delete(all, finding)
+			} else {
+				all[finding] = decision{about, f}
+			}
+			return writeJSON(filepath.Join(e.dir, decisionsFile), all)
+		}
+	}
+	return fmt.Errorf("no finding %s in %s: the report names them", finding, e.dir)
+}
+
 // Report grades every answer there is.
 func (e *Exam) Report() (*Report, error) {
+	decisions, err := e.decisions()
+	if err != nil {
+		return nil, err
+	}
 	r := &Report{Setup: e.setup, Areas: map[string]Tally{}}
 	for _, s := range e.sittings() {
 		q := e.questions[s.index]
 		r.Questions++
-		result := Result{Name: publicName(s.index), ID: q.ID, Title: q.Title, Kind: q.Kind, Area: q.Area, Digest: q.Digest, Attempt: s.attempt + 1}
+		result := Result{Name: e.name(s), ID: q.ID, Title: q.Title, Kind: q.Kind, Area: q.Area, Digest: q.Digest, Attempt: s.attempt + 1}
 		answer, err := e.answer(s)
 		if err != nil {
 			return nil, err
@@ -409,7 +488,13 @@ func (e *Exam) Report() (*Report, error) {
 			r.Results = append(r.Results, result)
 			continue
 		}
-		grade := q.GradeFindings(answer.Comments)
+		decided := map[int]string{}
+		for i, f := range answer.Comments {
+			if d, ok := decisions[remarkName(result.Name, i+1)]; ok && d.Finding == f {
+				decided[i+1] = d.About
+			}
+		}
+		grade := q.GradeFindings(answer.Comments, decided)
 		result.Answered, result.Grade, result.CutShort, result.NotRead = true, &grade, answer.CutShort, answer.NotRead
 		for _, bug := range q.Bugs {
 			if slices.Contains(grade.Missed, bug.ID) && slices.ContainsFunc(bug.At, func(a Anchor) bool { return slices.Contains(answer.NotRead, a.File) }) {

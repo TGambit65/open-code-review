@@ -279,7 +279,18 @@ ocr exam compare before after
 
 To measure a coding agent that follows the [delegation skill](../integrations/delegate/), run `ocr exam prepare --out <dir>`, give the agent only the `<dir>/work` folder and have it follow the `INSTRUCTIONS.md` there, then run `ocr exam grade <dir>`. Keep the question files where the agent can't read them: they hold the answers. Scores of `ocr review` and of an outside agent are never added up or compared.
 
-Grading uses no LLM. A finding counts when it points at the planted bug's lines, or within three lines of them, and uses one of the words expected for that bug. Reviews must therefore be written in English. A finding on the right lines without those words is listed as unclear. Any other finding is a false alarm. Words can't tell a claim from its denial, so the report lists every finding it counted: read them before you trust a score.
+Grading uses no LLM. A finding counts when it points at the planted bug's lines, or within three lines of them, and uses one of the words expected for that bug. Reviews must therefore be written in English. A finding near the bug without those words may still be right, so that bug is counted as undecided, and the score reads like `18 of 27 (67%) and up to 4 more to check by hand`. Any other finding is a false alarm. Words can't tell a claim from its denial, so the report lists every finding it counted: read them before you trust a score.
+
+To settle a finding, read it in the report and say what it is about. The decision is kept in the exam folder:
+
+```bash
+ocr exam decide before c07.2 zero    # finding 2 of question c07 is about the bug "zero"
+ocr exam decide before c07.3 fair    # a fair remark about something else
+ocr exam decide before c07.4 wrong   # a false alarm
+ocr exam decide before c07.4 undo    # go back to the words
+```
+
+`ocr exam compare` lists undecided bugs apart from those newly found and no longer found.
 
 The report also says when the review of a file was cut short, and when a changed file was not read at all. Builds of OCR from before that record existed can't say so, and the report and `ocr exam compare` point that out.
 

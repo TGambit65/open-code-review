@@ -83,6 +83,23 @@ var examGradeCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error { return gradeExam(cmd, examOpts, args[0]) },
 }
 
+var examDecideCmd = &cobra.Command{
+	Use:   "decide <dir> <finding> <bug, fair or wrong>",
+	Short: "Say what one finding is about when its words don't",
+	Long: `Say what one finding is about when its words don't.
+
+Grading looks for words, so a right finding in other words ends up under "To
+check by hand". Name the finding by its number in the report, and the planted bug
+it is about. Use "fair" for a remark that is fine but about something else,
+"wrong" for a false alarm, and "undo" to go back to the words.`,
+	Example: `  ocr exam decide before c07.2 double-refund
+  ocr exam decide before c07.2 undo`,
+	Args: exactArgs(3),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return decideExam(cmd, examOpts, args[0], args[1], args[2])
+	},
+}
+
 var examCompareCmd = &cobra.Command{
 	Use:     "compare <before> <after>",
 	Short:   "Show what changed between two exams",
@@ -99,7 +116,7 @@ var examCheckCmd = &cobra.Command{
 }
 
 func init() {
-	for _, cmd := range []*cobra.Command{examRunCmd, examPrepareCmd, examGradeCmd, examCompareCmd, examCheckCmd} {
+	for _, cmd := range []*cobra.Command{examRunCmd, examPrepareCmd, examGradeCmd, examDecideCmd, examCompareCmd, examCheckCmd} {
 		opts := &examOpts
 		if cmd == examPrepareCmd {
 			opts = &examPrepareOpts
@@ -148,6 +165,9 @@ func runExam(cmd *cobra.Command, opts examOptions, reviewArgs []string) error {
 	ctx, stop := interruptContextWithForcedExit(cmd.Context())
 	defer stop()
 
+	if reviewArgs, err = absolutePaths(reviewArgs, "--rule", "--background-file"); err != nil {
+		return err
+	}
 	program := exam.Program{Path: opts.reviewer, Args: reviewArgs}
 	if program.Path == "" {
 		if program.Path, err = os.Executable(); err != nil {
@@ -184,6 +204,34 @@ func runExam(cmd *cobra.Command, opts examOptions, reviewArgs []string) error {
 		fmt.Fprintf(stderr, "[ocr] stopped early: %s\n[ocr] run the same command again to go on\n", stopped)
 	}
 	return err
+}
+
+// absolutePaths rewrites the values of these flags, since every review runs in
+// the folder of its own question.
+func absolutePaths(args []string, flags ...string) ([]string, error) {
+	args = slices.Clone(args)
+	for i := range args {
+		flag, value, joined := strings.Cut(args[i], "=")
+		if !slices.Contains(flags, flag) || !joined && i+1 == len(args) {
+			continue
+		}
+		if !joined {
+			value = args[i+1]
+		}
+		if value == "" {
+			continue
+		}
+		path, err := filepath.Abs(value)
+		if err != nil {
+			return nil, err
+		}
+		if joined {
+			args[i] = flag + "=" + path
+		} else {
+			args[i+1] = path
+		}
+	}
+	return args, nil
 }
 
 // errExamUnfinished keeps a script from taking part of a score for all of it.
@@ -330,15 +378,35 @@ func gradeExam(cmd *cobra.Command, opts examOptions, dir string) error {
 	if err := validateChecksFormat(opts.format); err != nil {
 		return err
 	}
-	questions, err := examQuestions(opts.questions)
-	if err != nil {
-		return err
-	}
-	sitting, err := exam.Resume(dir, questions)
+	sitting, err := openExam(opts, dir)
 	if err != nil {
 		return err
 	}
 	return printExamReport(cmd, sitting, opts.format)
+}
+
+func openExam(opts examOptions, dir string) (*exam.Exam, error) {
+	questions, err := examQuestions(opts.questions)
+	if err != nil {
+		return nil, err
+	}
+	return exam.Resume(dir, questions)
+}
+
+func decideExam(cmd *cobra.Command, opts examOptions, dir, finding, about string) error {
+	sitting, err := openExam(opts, dir)
+	if err != nil {
+		return err
+	}
+	if err := sitting.Decide(finding, about); err != nil {
+		return err
+	}
+	report, err := sitting.Report()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Saved. Bugs found: %s\n", report.Bugs)
+	return err
 }
 
 func compareExams(cmd *cobra.Command, opts examOptions, before, after string) error {

@@ -4,14 +4,29 @@
 import { h } from 'preact';
 import { renderToString } from 'preact-render-to-string';
 import { CliResult } from '../../shared/types';
+import { App } from '../App';
 import { DoneView } from '../views/DoneView';
 import { EmptyView } from '../views/EmptyView';
 
-describe('a review that did not cover every file', () => {
-  const gaps = {
-    count: 7, needed: 9,
-    files: Array.from({ length: 7 }, (_, i) => ({ path: `docs/${i}.md`, detail: 'file type not reviewed' })),
+const mockGaps = {
+  count: 7, needed: 9,
+  files: Array.from({ length: 7 }, (_, i) => ({ path: `docs/${i}.md`, detail: 'file type not reviewed' })),
+};
+
+jest.mock('../styles/global.css', () => ({}), { virtual: true });
+jest.mock('../store', () => {
+  const store = jest.requireActual('../store');
+  return {
+    ...store,
+    get initialState() {
+      const result = { status: 'complete', comments: [], warnings: [], gaps: mockGaps };
+      return { ...store.initialState, view: 'empty', session: { state: 'empty', result } };
+    },
   };
+});
+
+describe('a review that did not cover every file', () => {
+  const gaps = mockGaps;
   const title = 'Not a full review: 7 of 9 files were not fully reviewed';
 
   it('does not say it passed when there are no findings', () => {
@@ -21,6 +36,12 @@ describe('a review that did not cover every file', () => {
     expect(html).toContain('<code>docs/4.md</code> file type not reviewed');
     expect(html).not.toContain('docs/5.md');
     expect(html).toContain('<li>+2</li>');
+    expect(html).not.toContain('Passed');
+  });
+
+  it('reaches the empty screen of the app', () => {
+    const html = renderToString(h(App, {}));
+    expect(html).toContain(title);
     expect(html).not.toContain('Passed');
   });
 

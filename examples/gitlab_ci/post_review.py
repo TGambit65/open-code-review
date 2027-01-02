@@ -437,6 +437,16 @@ def coverage_cell(value):
     return html.escape(str(value), quote=False).replace("|", "&#124;").replace("\r", " ").replace("\n", " ")
 
 
+def file_cell(path):
+    """A file's name as code.
+
+    A change can name its files as it likes: as entities, Markdown characters
+    stay part of the name instead of adding a link or a mention to the summary.
+    """
+    return "<code>%s</code>" % re.sub(
+        r"[\\`*_~$@:\[\]]|(?<=www)\.", lambda char: "&#%d;" % ord(char.group()), coverage_cell(path))
+
+
 def coverage_gaps(result):
     """The files a finished review didn't fully cover, or None when it covered all.
 
@@ -485,7 +495,7 @@ def format_review_coverage(result):
         waived = " · %d waived" % len(coverage["waived"]) if known and coverage["waived"] else ""
         heading = "%s**OpenCodeReview · %s: %s%s**" % ("⚠️ " if incomplete or gaps else "", label, count, waived)
         if gaps and not incomplete and gaps["files"]:
-            shown = ["`%s` (%s)" % (coverage_cell(path), gap_reason(item))
+            shown = ["%s (%s)" % (file_cell(path), gap_reason(item))
                      for path, item in list(gaps["files"].items())[:5]]
             more = len(gaps["files"]) - len(shown)
             heading += "\n\nNot fully reviewed: %s%s." % (
@@ -513,12 +523,12 @@ def format_review_coverage(result):
             partly = gap is not None and gap.get("state") == "partly_reviewed"
             reason = gap_reason(gap) if partly else ": ".join(
                 coverage_cell(item[k]) for k in ("classification", "reason") if item.get(k))
-            rows.append("| <code>%s</code> | %s%s |" % (
-                coverage_cell(item["path"]), "Partly reviewed" if partly else label, " — " + reason if reason else ""))
+            rows.append("| %s | %s%s |" % (
+                file_cell(item["path"]), "Partly reviewed" if partly else label, " — " + reason if reason else ""))
             listed.add(item["path"])
     for path, item in gaps["files"].items() if gaps else ():
         if path not in listed:
-            rows.append("| <code>%s</code> | Not reviewed — %s |" % (coverage_cell(path), gap_reason(item)))
+            rows.append("| %s | Not reviewed — %s |" % (file_cell(path), gap_reason(item)))
     if state == "failed":
         failure = manifest.get("run_failure")
         failure = failure if isinstance(failure, dict) else {}

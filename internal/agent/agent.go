@@ -2184,7 +2184,7 @@ func (a *Agent) logExclusions(decisions []fileDecision) {
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — binary file\n", effectivePath(dec.Diff))
 		case ExcludeSecret:
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — matches a built-in secret path\n", effectivePath(dec.Diff))
-		case ExcludeUserRule, model.ExcludeChangedRule, ExcludeExtension, ExcludeDefaultPath:
+		case ExcludeUserRule, model.ExcludeChangedRule, model.ExcludeReviewRules, ExcludeExtension, ExcludeDefaultPath:
 			fmt.Fprintf(stdout.Writer(), "[ocr] Skipping %s — filtered by path/extension rules\n", effectivePath(dec.Diff))
 		case ExcludeUnchanged:
 			// Not a path/extension filter, so it stays out of that rollup.

@@ -733,13 +733,22 @@ class PublishTest(unittest.TestCase):
                 body = rec.final_summary_body
                 visible = body.split("<details>")[0]
                 self.assertIn("⚠️ **OpenCodeReview · Unfinished review: 7 of 8 files not fully reviewed**", visible)
-                self.assertIn("Not fully reviewed: `b.go` (tool_limit), `docs/0.md` (file type not reviewed), ", visible)
+                self.assertIn("Not fully reviewed: <code>b.go</code> (tool_limit), "
+                              "<code>docs/0.md</code> (file type not reviewed), ", visible)
                 self.assertIn(" and 2 more in Review info.", visible)
                 self.assertIn("<code>a.go</code> | Reviewed |", body)
                 self.assertIn("<code>b.go</code> | Partly reviewed — tool_limit |", body)
                 self.assertIn("<code>docs/5.md</code> | Not reviewed — file type not reviewed |", body)
                 for absent in ("✅", "Complete review", "gone.go", "mine.go"):
                     self.assertNotIn(absent, body)
+
+        odd = ["a`[x](y)`@org&b_c_.js", "www.example.com/*a*|~b~.js"]
+        _, rec = run_publish({"comments": [], "warnings": [], "manifest": manifest, "files": {
+            "complete": False, "total": 4, "missed": 2,
+            "files": [{"path": path, "state": "missed", "reason": "timeout"} for path in odd]}})
+        for shown in ("<code>a&#96;&#91;x&#93;(y)&#96;&#64;org&amp;b&#95;c&#95;.js</code>",
+                      "<code>www&#46;example.com/&#42;a&#42;&#124;&#126;b&#126;.js</code>"):
+            self.assertEqual(rec.final_summary_body.count(shown), 2, "%s in the headline and the table" % shown)
 
         _, rec = run_publish({"message": "1 of 2 files were not fully reviewed.", "files": {"complete": False}})
         self.assertIn("⚠️ **OpenCodeReview**: 1 of 2 files", rec.final_summary_body)

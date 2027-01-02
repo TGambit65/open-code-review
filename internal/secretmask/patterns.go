@@ -60,6 +60,7 @@ var tokenRules = []tokenRule{
 	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(urlUser + `:([^\s'"` + "`" + `\\<>/?#]{3,})@[A-Za-z0-9\[$]`), check: urlPassword, named: true},
 	{kind: "url-password", hint: "://", pattern: regexp.MustCompile(urlUser + `:([^\s'"` + "`" + `\\<>@]{3,})@[A-Za-z0-9\[$]`), check: urlPassword, named: true},
 	{kind: "password", hint: "curl", pattern: regexp.MustCompile(`\bcurl\b[^\n]*?\s(?:-u|--user)[ =]*["']?[^\s:"']+:([^\s"'\\]{3,})`), check: urlPassword, named: true},
+	{kind: "password", hint: "mysql", pattern: regexp.MustCompile(`\bmysql(?:dump|admin|import)?\b[^\n|;&]*?\s-p([^\s"'\\|;&]{4,})`), check: urlPassword, named: true},
 	{kind: "password", hint: "identified", pattern: regexp.MustCompile(`(?i)\b(?:user|grant)\b[^\n]*?\bidentified\s+(?:with\s+\S+\s+)?by\s+\\*["']([^\s"'\\]{4,})`), check: urlPassword, named: true},
 }
 
@@ -86,8 +87,21 @@ var (
 	validation = regexp.MustCompile(`^(?:\w+(?::[\w,]+)?(?:\|\w+(?::[\w,]+)?)+|\w+(?:,[\w.=]+)+)$`)
 	// expression is part of a regular expression.
 	expression = regexp.MustCompile(`^\^|\\[dwsS]|\[(?:\^|a-z|A-Z|0-9)|\{\d+,\d*\}`)
-	number     = regexp.MustCompile(`^[-+]?[\d.]+(?:[eE][-+]?\d+)?$`)
-	plainWord  = regexp.MustCompile(`^[A-Za-z]{1,20}$`)
+	call       = regexp.MustCompile(`[A-Za-z_][\w.]*\([^()]*\)`)
+	// command is a few words of which one is a program, an option or a path.
+	command = regexp.MustCompile(`^(?:sudo|env|eval|exec|source|sh|bash|zsh|cmd|powershell|pwsh|npx|npm|yarn|pnpm|bunx?|node|deno|` +
+		`python3?|pip3?|uvx?|ruby|perl|php|java|go|make|docker|kubectl|curl|wget|nc|ssh|scp|git|rm|cp|mv|chmod)\s|` +
+		`\s(?:--?[A-Za-z]|\.{0,2}/[\w.]|[\w-]+\.[A-Za-z])`)
+	publicKey = regexp.MustCompile(`^(?:ssh|ecdsa|sk)-[a-z0-9@.-]+ `)
+	number    = regexp.MustCompile(`^[-+]?[\d.]+(?:[eE][-+]?\d+)?$`)
+	plainWord = regexp.MustCompile(`^[A-Za-z]{1,20}$`)
+	// query is what an address can hold after its path.
+	query = regexp.MustCompile(`\?[\w-]+=.*$`)
+	// constant is the name of an environment variable.
+	constant = regexp.MustCompile(`^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$`)
+	fileName = regexp.MustCompile(`(?i)\.(?:pem|key|crt|cer|der|pub|p12|pfx|jks|gpg|asc|json|ya?ml|toml|txt|env|conf|ini)$`)
+	// selfNamed is a word that calls itself secret, such as "mysupersecretkey".
+	selfNamed = regexp.MustCompile(`^(?:[a-z]{3,}secret[a-z]*|[a-z]*secret[a-z]{3,})$`)
 	// namePart is one part of a made-up name, such as "app", "state2" or "2024".
 	namePart = regexp.MustCompile(`^(?:[A-Za-z]{1,24}\d{0,3}|\d{1,4})$`)
 )
@@ -95,6 +109,7 @@ var (
 var placeholderWords = []string{
 	"example", "changeme", "change-me", "change_me", "placeholder", "redacted", "masked_secret",
 	"your-", "your_", "yourpass", "xxxx", "****", "....", "${", "{{", "$(", "#{", "%(", "%s", "%v", "{}", "`",
+	"<%", "<?", "@{", "@(", "{$", `\(`,
 }
 
 // notValues are words that say something about a credential instead of being one.
@@ -102,6 +117,17 @@ var notValues = map[string]bool{
 	"true": true, "false": true, "null": true, "none": true, "nil": true, "undefined": true, "required": true,
 	"optional": true, "string": true, "text": true, "hidden": true, "secret": true, "token": true, "prompt": true,
 	"password": true, "passwd": true, "passphrase": true, "unset": true, "empty": true, "default": true,
+	"enabled": true, "disabled": true, "inherit": true, "automatic": true, "generated": true, "external": true,
+	"internal": true, "keychain": true, "environment": true, "unknown": true, "anonymous": true,
+}
+
+// messageWords are common in a label or a message, and rare in a passphrase.
+var messageWords = map[string]bool{
+	"a": true, "an": true, "and": true, "at": true, "be": true, "can": true, "cannot": true, "confirm": true, "credentials": true,
+	"current": true, "enter": true, "for": true, "forgot": true, "from": true, "if": true, "in": true, "incorrect": true,
+	"invalid": true, "is": true, "must": true, "new": true, "not": true, "of": true, "or": true,
+	"please": true, "required": true, "reset": true, "the": true, "this": true, "to": true, "use": true,
+	"with": true, "your": true,
 }
 
 // stands reports whether value could be a credential at all, whatever its name.
@@ -114,14 +140,15 @@ func stands(value string) bool {
 	}
 	return value != "" && !notValues[lower] && strings.Trim(value, value[:1]) != "" &&
 		!variable.MatchString(value) && !strings.HasPrefix(value, "%") && !bracketed.MatchString(value) &&
-		!strings.Contains(value, "://") && !strings.HasPrefix(lower, "arn:") &&
+		!strings.Contains(value, "://") && !strings.HasPrefix(lower, "arn:") && !publicKey.MatchString(value) &&
 		!validation.MatchString(value) && !expression.MatchString(value) && !isPath(value) && !isCode(value)
 }
 
 // isCode spots a value that runs over the end of its string or comment, as in
-// /* password: " */ run(x) /* " */. What it holds is for the reviewer to see.
+// /* password: " */ run(x) /* " */, or that something else can run. What it holds
+// is for the reviewer to see.
 func isCode(value string) bool {
-	if strings.Contains(value, "*/") || strings.Contains(value, "/*") {
+	if strings.Contains(value, "*/") || strings.Contains(value, "/*") || call.MatchString(value) || command.MatchString(value) {
 		return true
 	}
 	return strings.ContainsAny(value, " \t\"'") && strings.ContainsAny(value, "(){}[];=|&")
@@ -162,7 +189,7 @@ func camelName(value string) bool {
 }
 
 func isPath(value string) bool {
-	trimmed := strings.TrimLeft(value, ".~")
+	trimmed := strings.TrimLeft(query.ReplaceAllString(value, ""), ".~")
 	if !strings.HasPrefix(trimmed, "/") {
 		return false
 	}

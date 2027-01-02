@@ -44,6 +44,9 @@ func dispatchable(d model.Diff) bool {
 	return !d.IsDeleted && !diff.IsHeaderOnly(d.Diff)
 }
 
+// unread holds the reasons that say nothing about a file the review follows.
+var unread = []ExcludeReason{ExcludeUserRule, ExcludeExtension, ExcludeDefaultPath}
+
 // selectFiles returns one decision per diff in input order. Keep selection
 // pure so preview and review agree before dispatch. Budget exhaustion,
 // resume reuse and provider failures are execution outcomes.
@@ -58,6 +61,8 @@ func (a *Agent) selectFiles(diffs []model.Diff) []fileDecision {
 	for _, d := range diffs {
 		dec := fileDecision{Diff: d, Reason: a.whyExcluded(d)}
 		switch {
+		case slices.Contains(unread, dec.Reason) && !d.IsDeleted && !diff.IsHeaderOnly(d.Diff) && a.isRuleFile(d):
+			dec.Reason = model.ExcludeReviewRules
 		case dec.Reason == ExcludeUserRule && rulesChanged && !d.IsDeleted && a.args.FileFilter.ExcludedByRepository(effectivePath(d)):
 			dec.Reason = model.ExcludeChangedRule
 		case dec.Reason != ExcludeNone:

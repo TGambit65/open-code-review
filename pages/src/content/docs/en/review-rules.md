@@ -45,6 +45,7 @@ Use `exclude` to skip files. `include` is not an allowlist: it can add files nor
 | **`secret_exclude`** | Nothing to do — credential paths such as `.env`, `id_rsa`, and `.netrc` are never reviewable, even when included. |
 | **`user_exclude`** | Remove the pattern from your `exclude` list. |
 | **`changed_rule`** | The change edits the rule file that leaves this file out. Review the file yourself, or pass the pattern with `--exclude` if you want it left out. |
+| **`review_rules`** | The review takes its own rules from this file, and the change edits it. Read the edit yourself: the review already follows it. |
 | **`unsupported_ext`** | Add the extension to your `include` list to bypass the allowlist gate. |
 | **`default_path`** | A default pattern matched, for example a test or generated file. Add its path to `include`. |
 | **`provider_directory`** | The diff provider skips directories such as `vendor/` and `node_modules/` at the repository root before `include` is evaluated. |

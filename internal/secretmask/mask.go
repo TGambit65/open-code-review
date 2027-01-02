@@ -25,7 +25,9 @@ const (
 	// again without its name.
 	minSharedLen = 16
 	maxValueLen  = 512
-	minKeyLine   = 40
+	// maxOperatorLen bounds what can stand between a name and its value.
+	maxOperatorLen = 200
+	minKeyLine     = 40
 	// maxCachedBytes bounds the memory kept for already masked messages.
 	maxCachedBytes = 64 << 20
 )
@@ -66,14 +68,14 @@ func New() *Masker {
 func (m *Masker) Mask(text string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.mask(text, source)
+	return m.mask(text)
 }
 
 // MaskFile is Mask for text known to come from file.
 func (m *Masker) MaskFile(file, text string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.scan(text, filetypeOf(file))
+	return m.scan(text, section{kind: filetypeOf(file), named: true})
 }
 
 // MaskQuote is MaskFile for a few lines quoted out of their context. It also
@@ -82,7 +84,7 @@ func (m *Masker) MaskFile(file, text string) string {
 func (m *Masker) MaskQuote(file, text string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	text = m.scan(text, filetypeOf(file))
+	text = m.scan(text, section{kind: filetypeOf(file), named: true})
 	values := make([]string, 0, len(m.byValue))
 	for value := range m.byValue {
 		values = append(values, value)
@@ -107,7 +109,7 @@ func (m *Masker) known() int {
 	return m.version
 }
 
-func (m *Masker) mask(text string, kind filetype) string {
+func (m *Masker) mask(text string) string {
 	if len(text) < 6 {
 		return text
 	}
@@ -119,7 +121,7 @@ func (m *Masker) mask(text string, kind filetype) string {
 	}
 	out := hit.text
 	if !seen {
-		out = m.scan(text, kind)
+		out = m.scan(text, section{})
 	}
 	for _, s := range m.shared {
 		out = replaceWhole(out, s.value, s.holder, s.quoted)
@@ -233,7 +235,7 @@ func (m *Masker) hideNamed(kind, value string) string {
 // value gets one placeholder in both forms.
 var unescapeHTML = strings.NewReplacer(`\u0026`, "&", `\u003c`, "<", `\u003e`, ">")
 
-func (m *Masker) scan(text string, kind filetype) string {
+func (m *Masker) scan(text string, in section) string {
 	text = m.maskPrivateKeys(text)
 	lower := strings.ToLower(text)
 	for _, rule := range tokenRules {
@@ -252,7 +254,7 @@ func (m *Masker) scan(text string, kind filetype) string {
 			return holder, true
 		})
 	}
-	return m.maskAssignments(text, kind)
+	return m.maskAssignments(text, in)
 }
 
 func (m *Masker) maskPrivateKeys(text string) string {

@@ -49,7 +49,7 @@ func TestHasReviewLimitWarning(t *testing.T) {
 	}{
 		{"nil warnings", nil, false},
 		{"empty", []agent.AgentWarning{}, false},
-		{"unrelated warning", []agent.AgentWarning{{Type: "token_budget_reached"}}, false},
+		{"dispatch budget reached", []agent.AgentWarning{{Type: reviewtask.WarningTokenBudgetReached}}, true},
 		{"subtask error only", []agent.AgentWarning{{Type: "subtask_error"}}, false},
 		{"limit reached", []agent.AgentWarning{{Type: reviewtask.WarningReviewLimitReached}}, true},
 		{"mixed", []agent.AgentWarning{{Type: "other"}, {Type: reviewtask.WarningReviewLimitReached}}, true},
@@ -579,6 +579,25 @@ func TestOutputTextWithWarnings_NoCommentsWithSubtaskError(t *testing.T) {
 	}
 }
 
+func TestOutputTextWithWarnings_ShowsLegacyScanFailure(t *testing.T) {
+	warnings := []agent.AgentWarning{{
+		Type: "scan_subtask_error", File: "unreviewed.go", Message: "request timed out",
+	}}
+	var out bytes.Buffer
+	stderr := captureStderr(t, func() {
+		outputTextWithWarnings(nil, warnings, nil, &out)
+	})
+	if !strings.Contains(out.String(), "could not be reviewed") {
+		t.Errorf("expected incomplete-scan notice, got %q", out.String())
+	}
+	if !strings.Contains(stderr, "[scan_subtask_error] unreviewed.go: file review did not complete") {
+		t.Errorf("expected failed-file diagnostic, got %q", stderr)
+	}
+	if strings.Contains(stderr, warnings[0].Message) {
+		t.Errorf("warning exposed raw provider text: %q", stderr)
+	}
+}
+
 // A limit the grace round completed still truncates the review, so the
 // zero-finding output must not read as an unqualified approval.
 func TestOutputTextWithWarnings_NoCommentsWithReviewLimitReached(t *testing.T) {
@@ -601,6 +620,14 @@ func TestOutputTextWithWarnings_NoCommentsWithReviewLimitReached(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "["+reviewtask.WarningReviewLimitReached+"]") {
 		t.Errorf("expected the structured warning on stderr, got %q", stderr)
+	}
+}
+
+func TestOutputTextWithWarnings_NoCommentsWithTokenBudgetReached(t *testing.T) {
+	var out strings.Builder
+	outputTextWithWarnings(nil, []agent.AgentWarning{{Type: reviewtask.WarningTokenBudgetReached}}, nil, &out)
+	if !strings.Contains(out.String(), "A review limit was reached") || strings.Contains(out.String(), "Looks good") {
+		t.Errorf("expected the limit message, got %q", out.String())
 	}
 }
 

@@ -131,9 +131,22 @@ func TestInjectDiffMap(t *testing.T) {
 		{NewPath: "main.go", OldPath: "main.go", Diff: "+new code"},
 		{NewPath: "/dev/null", OldPath: "deleted.go", Diff: "-deleted", IsDeleted: true},
 		{NewPath: "renamed.go", OldPath: "old_name.go", Diff: "+renamed", IsRenamed: true},
+		{NewPath: ".env", OldPath: ".env", Diff: "+hidden"},
+		{NewPath: "settings.txt", OldPath: "config/.netrc", Diff: "+hidden", IsRenamed: true},
+		{NewPath: ".env", OldPath: "plain.txt", Diff: "+hidden", IsRenamed: true},
 	}
 
 	a.injectDiffMap()
+
+	for _, path := range []string{".env", "settings.txt", "config/.netrc", "plain.txt"} {
+		got, err := frd.Execute(context.Background(), map[string]any{"path_array": []any{path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(got, "hidden") {
+			t.Errorf("the change to %s is available: %q", path, got)
+		}
+	}
 
 	result, err := frd.Execute(context.Background(), map[string]any{
 		"path_array": []any{"main.go"},

@@ -757,6 +757,90 @@ func graceRoundCommentResponse() *llm.ChatResponse {
 	}
 }
 
+func TestRunMainTask_RejectedCommentWithTaskDone(t *testing.T) {
+	done := taskDoneResponse().ToolCalls()[0]
+	valid := graceRoundCommentResponse().ToolCalls()[0]
+	rejected := valid
+	rejected.ID = "rejected"
+	rejected.Function.Arguments = `{"comments":[{"path":"main.go","message":"found a bug"}]}`
+	badRead := fileReadToolCallResponse("read", `{`).ToolCalls()[0]
+	turn := func(calls ...llm.ToolCall) *llm.ChatResponse {
+		response := taskDoneResponse()
+		response.Choices[0].Message.ToolCalls = calls
+		return response
+	}
+	retry := turn(rejected, done)
+	success := turn(valid, done)
+	read := fileReadToolCallResponse("read", `{"file_path":"main.go"}`)
+	failed := taskDoneResponseWithArguments(`{"state":"FAILED"}`).ToolCalls()[0]
+	failed.ID = "failed"
+	for _, tc := range []struct {
+		name      string
+		responses []*llm.ChatResponse
+		wantStop  MainLoopStop
+		completed bool
+		failures  int
+		comments  int
+		warning   string
+	}{
+		{"corrected", []*llm.ChatResponse{retry, success}, StopNone, true, 1, 1, ""},
+		{"done first", []*llm.ChatResponse{turn(done, rejected), success}, StopNone, true, 1, 1, ""},
+		{"valid", []*llm.ChatResponse{success}, StopNone, true, 0, 1, ""},
+		{"read error", []*llm.ChatResponse{turn(badRead, done)}, StopNone, true, 1, 0, ""},
+		{"retry limit", []*llm.ChatResponse{retry, retry, retry}, StopNone, true, 3, 0, "comment_retry_limit"},
+		{"grace", []*llm.ChatResponse{read, retry}, StopMaxRounds, true, 1, 0, "tool_retry_unavailable"},
+		{"grace mixed", []*llm.ChatResponse{read, turn(done, valid, rejected)}, StopMaxRounds, true, 1, 1, "tool_retry_unavailable"},
+		{"grace failed", []*llm.ChatResponse{read, turn(done, rejected, failed)}, StopMaxRounds, false, 1, 0, "tool_retry_unavailable"},
+		{"grace without done", []*llm.ChatResponse{read, turn(rejected)}, StopMaxRounds, false, 1, 0, "tool_retry_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeClient{responses: tc.responses}
+			deps := newTestDeps(client)
+			deps.Tools.Register(&tool.CodeCommentProvider{Collector: deps.CommentCollector})
+			deps.MainToolDefs = append(deps.MainToolDefs, llm.ToolDef{Type: "function", Function: llm.FunctionDef{Name: "code_comment"}})
+			if tc.wantStop == StopMaxRounds {
+				deps.Template.MaxToolRequestTimes = 1
+			}
+			runner := NewRunner(deps)
+			completed, stop, err := runner.RunMainTask(t.Context(), []llm.Message{llm.NewTextMessage("user", "review")}, "main.go")
+			if err != nil || completed != tc.completed || stop != tc.wantStop {
+				t.Fatalf("completed=%v, stop=%v, err=%v", completed, stop, err)
+			}
+			if len(client.requests) != len(tc.responses) {
+				t.Fatalf("requests=%d, want %d", len(client.requests), len(tc.responses))
+			}
+			if failures, comments := runner.ToolFailures(), runner.CollectPendingComments(); len(failures) != tc.failures || len(comments) != tc.comments {
+				t.Fatalf("failures=%v, comments=%v", failures, comments)
+			}
+			var warning string
+			for _, w := range runner.Warnings() {
+				if w.Type == WarningReviewLimitReached {
+					continue
+				}
+				if warning != "" || w.File != "main.go" || !strings.Contains(w.Message, "code_comment") {
+					t.Fatalf("unexpected warnings: %+v", runner.Warnings())
+				}
+				warning = w.Type
+			}
+			if warning != tc.warning {
+				t.Fatalf("warning=%q, want %q", warning, tc.warning)
+			}
+			if len(client.requests) < 2 || tc.wantStop != StopNone {
+				return
+			}
+			results := map[string]string{}
+			for _, msg := range client.requests[1].Messages {
+				if msg.Role == "tool" {
+					results[msg.ToolCallID] = msg.ExtractText()
+				}
+			}
+			if results[rejected.ID] != tool.CommentNoneUsableMsg || !strings.Contains(results[done.ID], "deferred") {
+				t.Fatalf("unexpected tool feedback: %v", results)
+			}
+		})
+	}
+}
+
 func TestRunMainTask_GraceRoundSubmitsComment(t *testing.T) {
 	// Round 1: file_read (exhausts budget with MaxToolRequestTimes=1)
 	// Grace round: model calls code_comment
@@ -1253,6 +1337,42 @@ func TestRunMainTask_TokenBudgetStopsBeforeNextRound(t *testing.T) {
 	}
 	if runner.TotalTokensUsed() <= deps.MaxTokensBudget {
 		t.Fatalf("usage %d should exceed the budget %d after the stop", runner.TotalTokensUsed(), deps.MaxTokensBudget)
+	}
+}
+
+func TestRunMainTask_PreStartTokenBudgetSkipsGraceRound(t *testing.T) {
+	client := &fakeClient{responses: []*llm.ChatResponse{
+		taskDoneResponseWithArguments(`{"state":"DONE"}`),
+	}}
+	deps := newTestDeps(client)
+	deps.MaxTokensBudget = 500
+	deps.MainToolDefs = []llm.ToolDef{
+		{Type: "function", Function: llm.FunctionDef{Name: "file_read"}},
+		{Type: "function", Function: llm.FunctionDef{Name: "code_comment"}},
+		{Type: "function", Function: llm.FunctionDef{Name: "task_done"}},
+	}
+	runner := NewRunner(deps)
+	runner.RecordUsage(&llm.UsageInfo{PromptTokens: 600})
+
+	completed, stop, err := runner.RunMainTask(context.Background(),
+		[]llm.Message{llm.NewTextMessage("user", "review")}, "main.go")
+	if err != nil {
+		t.Fatalf("RunMainTask: %v", err)
+	}
+	if completed {
+		t.Fatal("pre-start token budget exhaustion must not complete RunMainTask")
+	}
+	if stop != StopTokenBudget {
+		t.Fatalf("stop = %v, want StopTokenBudget", stop)
+	}
+	if client.calls != 0 {
+		t.Fatalf("LLM calls = %d, want 0", client.calls)
+	}
+	if calls := runner.ToolCalls()["task_done"]; calls != 0 {
+		t.Fatalf("task_done calls = %d, want 0", calls)
+	}
+	if limit := graceLimitWarnings(runner); len(limit) != 0 {
+		t.Fatalf("limit warnings = %+v, want none when grace round did not run", limit)
 	}
 }
 

@@ -81,6 +81,8 @@ OCR は [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/bmatcuk/doublest
 
 > パターンマッチングは**大文字小文字を区別しません**（マッチング前にファイルパスは小文字化されます）。確信が持てないときは `ocr rules check <path>` で確認してください。
 
+閉じていない文字クラスや末尾のエスケープなど、glob の構文に誤りがあるカスタム、プロジェクト、グローバルのルールファイルは読み込み時に拒否されます。エラーにはファイル名と、無効な `include`、`exclude`、`rules[].path` の項目が表示されます。`--exclude` オプションは review、scan、delegate の処理を始める前に検証されるため、除外パターンの入力ミスで意図しないファイルがレビュー対象になることはありません。
+
 ### PR ごとの上書き
 
 ```bash
@@ -120,6 +122,16 @@ ocr review --rule ./.review-rules-only-for-this-pr.json
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 また、`.env` と `.env.*` の各変種（`.env.example`、`.env.sample`、`.env.template` を除く）もシークレットパスとして扱われます。
 
@@ -248,6 +260,8 @@ ocr review --rule ./.review-rules-only-for-this-pr.json
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+これらのパターンは大文字と小文字を区別せずに照合されますが、例外が 1 つあります。ファイル名部分が `*` と大文字で始まる単語からなるパターン（`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`）では、その単語がファイル名の中で新しい単語として始まっている必要があります。`FooTest.java`, `FooTEST.java`, `foo_test.java` は除外され、`Contest.java`, `Latest.swift`, `Aspec.hs` はレビュー対象に残ります。
 
 `**/build/**` と `**/bin/**` は意図的に含めていません。手書きのソースをそこに置くプロジェクトが多いためです。
 

@@ -85,6 +85,8 @@ OCR 用 [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/bmatcuk/doublest
 > 模式匹配**不区分大小写**（匹配前文件路径会被小写化）。不确定时用
 > `ocr rules check <path>` 确认。
 
+如果自定义、项目或全局规则文件含有错误的 glob 语法，例如未闭合的字符类或末尾的转义符，加载时会被拒绝。错误信息会指出文件以及无效的 `include`、`exclude` 或 `rules[].path` 条目。`--exclude` 选项会在 review、scan 或 delegate 开始工作前校验，因此写错的排除模式不会悄悄让文件进入审查。
+
 ### 按 PR 覆盖
 
 ```bash
@@ -124,6 +126,16 @@ ocr review --rule ./.review-rules-only-for-this-pr.json
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 此外，`.env` 和任何 `.env.*` 变体（`.env.example`、`.env.sample`、`.env.template` 除外）也按敏感路径处理。
 
@@ -254,6 +266,8 @@ ocr review --rule ./.review-rules-only-for-this-pr.json
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+这些模式匹配时不区分大小写，但有一处细化：如果模式的文件名部分是 `*` 加一个首字母大写的单词（`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`），这个单词必须在文件名中作为新单词开头。`FooTest.java`, `FooTEST.java`, `foo_test.java` 会被排除，`Contest.java`, `Latest.swift`, `Aspec.hs` 仍会被审查。
 
 `**/build/**` 和 `**/bin/**` 有意不在其中：很多项目会把手写源码放在这两个目录下。
 

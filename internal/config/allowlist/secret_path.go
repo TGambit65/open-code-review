@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 
@@ -69,4 +70,35 @@ func isSecretEnvPath(lowerPath string) bool {
 	}
 
 	return base == ".env" || strings.HasPrefix(base, ".env.")
+}
+
+// IsProtectedPath returns true for files the review tools must not open, in any
+// spelling of the path that reaches them. It adds to IsSecretPath Git's own
+// folder, whose settings can hold credentials, and key files. A review leaves
+// all of these out by default, so refusing them costs it nothing.
+func IsProtectedPath(filePath string) bool {
+	cleaned := path.Clean(strings.ToLower(strings.ReplaceAll(filePath, "\\", "/")))
+	return isProtectedName(cleaned) || isProtectedName(windowsName(cleaned))
+}
+
+func isProtectedName(name string) bool {
+	if IsSecretPath(name) || slices.Contains(strings.Split(name, "/"), ".git") {
+		return true
+	}
+	switch path.Ext(name) {
+	case ".pem", ".key", ".p12", ".pfx":
+		return true
+	}
+	return false
+}
+
+// windowsName drops what Windows ignores in a name: it opens "id_rsa" for
+// "id_rsa.", "id_rsa " and "id_rsa::$DATA" as well.
+func windowsName(name string) string {
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		part, _, _ = strings.Cut(part, ":")
+		parts[i] = strings.TrimRight(part, " .")
+	}
+	return path.Clean(strings.Join(parts, "/"))
 }

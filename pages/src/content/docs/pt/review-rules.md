@@ -89,6 +89,8 @@ para a correspondência:
 > Os padrões são comparados **sem diferenciar maiúsculas de minúsculas** (o caminho do arquivo é convertido
 > para minúsculas antes da comparação). Na dúvida, use `ocr rules check <path>` para confirmar.
 
+Uma sintaxe de glob malformada, como uma classe de caracteres não fechada ou um escape no final, é rejeitada quando um arquivo de regras personalizado, do projeto ou global é carregado. O erro indica o arquivo e a entrada `include`, `exclude` ou `rules[].path` inválida. A opção `--exclude` é validada antes de o review, o scan ou o delegate começar, para que uma exclusão digitada errado não inclua arquivos na revisão sem aviso.
+
 ### Substituição por PR {#per-pr-override}
 
 ```bash

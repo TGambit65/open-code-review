@@ -81,6 +81,8 @@ OCR mencocokkan pola menggunakan [`bmatcuk/doublestar/v4`](https://pkg.go.dev/gi
 
 > Pencocokan pola **tidak membedakan huruf besar dan kecil**. Path berkas diubah menjadi huruf kecil sebelum dibandingkan. Jika ragu, periksa dengan `ocr rules check <path>`.
 
+Sintaks glob yang salah, seperti kelas karakter yang tidak ditutup atau escape di akhir, ditolak saat berkas aturan kustom, proyek, atau global dimuat. Pesan kesalahan menyebutkan berkas dan entri `include`, `exclude`, atau `rules[].path` yang tidak valid. Opsi `--exclude` divalidasi sebelum review, scan, atau delegate mulai bekerja, sehingga pengecualian yang salah ketik tidak diam-diam memasukkan berkas ke dalam peninjauan.
+
 ### Mengganti aturan untuk satu pull request {#per-pr-override}
 
 ```bash

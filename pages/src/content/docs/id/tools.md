@@ -23,6 +23,8 @@ Agen Review dan Scan memanggil alat berikut dalam siklus utama. Tahap Plan tidak
 
 Membaca berkas dengan nomor baris, bukan direktori. `IS_TRUNCATED` menandakan hasil terpotong. Jika batas 500 baris atau 256 KiB tercapai, lanjutkan dari baris setelah baris terakhir dalam `LINE_RANGE`. Setiap baris dibatasi hingga 2.048 byte. Mempersempit rentang tidak akan menampilkan bagian baris yang terpotong.
 
+Berkas kredensial seperti `.env`, `id_rsa`, dan `.netrc`, berkas kunci seperti `.pem`, serta semua isi `.git` ditolak. `code_search` tidak menyertakannya dalam hasil.
+
 | Parameter | Tipe | Nilai bawaan | Keterangan |
 |---|---|---|---|
 | `file_path` | string | Wajib | Jalur relatif dari akar repositori. |

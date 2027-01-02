@@ -79,6 +79,8 @@ OCR, eşleştirme için [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com/
 
 > Eşleştirme **büyük/küçük harfe duyarsızdır**; dosya yolu önce küçük harfe dönüştürülür. Emin değilseniz `ocr rules check <path>` ile doğrulayın.
 
+Kapatılmamış karakter sınıfı veya sonda kalan kaçış karakteri gibi hatalı glob söz dizimi, özel, proje veya genel kural dosyası yüklenirken reddedilir. Hata, dosyayı ve geçersiz `include`, `exclude` veya `rules[].path` girdisini belirtir. `--exclude` seçeneği review, scan veya delegate işi başlamadan doğrulanır; böylece yanlış yazılan bir dışlama, dosyaları sessizce incelemeye almaz.
+
 ### PR'a özel kural kullanma {#per-pr-override}
 
 ```bash
@@ -116,6 +118,16 @@ Yerleşik gizli dosya yolları incelenmez ([`internal/config/allowlist/default_s
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 `.env` ve tüm `.env.*` çeşitleri de gizli dosya yolu sayılır. `.env.example`, `.env.sample` ve `.env.template` şablonları bunun dışındadır.
 
@@ -244,6 +256,8 @@ Yerleşik gizli dosya yolları incelenmez ([`internal/config/allowlist/default_s
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+Bu desenler büyük/küçük harf ayrımı gözetmeden eşleşir, tek bir farkla: desenin dosya adı kısmı `*` ve ardından büyük harfle başlayan bir sözcükten oluşuyorsa (`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`), o sözcüğün dosya adında yeni bir sözcük olarak başlaması gerekir. `FooTest.java`, `FooTEST.java`, `foo_test.java` dışlanır; `Contest.java`, `Latest.swift`, `Aspec.hs` incelemede kalır.
 
 `**/build/**` ve `**/bin/**` özellikle dışlanmaz; projeler bu dizinlerde elle yazılmış kaynak dosyalar da bulundurur.
 

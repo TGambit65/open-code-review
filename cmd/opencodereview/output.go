@@ -90,7 +90,7 @@ func isSubtaskErrorType(warningType string) bool {
 // as a clean review when a limit truncated it.
 func hasReviewLimitWarning(warnings []agent.AgentWarning) bool {
 	for _, w := range warnings {
-		if w.Type == reviewtask.WarningReviewLimitReached {
+		if w.Type == reviewtask.WarningReviewLimitReached || w.Type == reviewtask.WarningTokenBudgetReached {
 			return true
 		}
 	}
@@ -132,11 +132,13 @@ func outputTextWithWarnings(comments []model.LlmComment, warnings []agent.AgentW
 			renderComment(c, out)
 		}
 	}
-	for _, w := range warnings {
+	for _, w := range warningsForOutput(warnings, manifest) {
+		message := w.Message
 		if isSubtaskErrorType(w.Type) {
-			continue
+			// Provider error text may contain request details that are inappropriate for the summary.
+			message = "file review did not complete"
 		}
-		fmt.Fprintf(os.Stderr, "[ocr] WARNING [%s] %s: %s\n", w.Type, sanitizeTerminal(w.File), sanitizeTerminal(w.Message))
+		fmt.Fprintf(os.Stderr, "[ocr] WARNING [%s] %s: %s\n", w.Type, sanitizeTerminal(w.File), sanitizeTerminal(message))
 	}
 }
 

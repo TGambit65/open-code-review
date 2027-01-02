@@ -75,14 +75,14 @@ func NewRunner(deps Deps) *Runner {
 		ExecuteTool: func(ctx context.Context, key string, call llm.ToolCall, record *session.TaskRecord, thinking string) llmloop.ToolOutcome {
 			checkpoint := runner.executeToolCall(ctx, key, call, record, thinking)
 			action := llmloop.Continue
+			content := checkpoint.Data
 			if checkpoint.Failed {
 				action = llmloop.Fail
 			} else if checkpoint.Completed {
 				action = llmloop.Complete
-			}
-			content := checkpoint.Data
-			if action == llmloop.Complete {
 				content = "Task completed successfully."
+			} else if checkpoint.NeedsFollowUp {
+				action = llmloop.RequireFollowUp
 			}
 			return llmloop.ToolOutcome{Content: content, Action: action}
 		},
@@ -108,7 +108,7 @@ func NewRunner(deps Deps) *Runner {
 
 func (r *Runner) RunMainTask(ctx context.Context, messages []llm.Message, taskKey string) (bool, llmloop.MainLoopStop, error) {
 	result, err := r.Run(ctx, messages, taskKey)
-	if result.StopReason == llmloop.StopMaxRounds || result.StopReason == llmloop.StopTokenBudget {
+	if result.Started && (result.StopReason == llmloop.StopMaxRounds || result.StopReason == llmloop.StopTokenBudget) {
 		r.recordGraceRoundLimit(taskKey, result.StopReason, result.Completed)
 	}
 	return result.Completed, result.StopReason, err
@@ -132,6 +132,9 @@ func (r *Runner) CollectPendingComments() []model.LlmComment {
 // grace round completes the task: by design the completion alone would look
 // like an untruncated review.
 const WarningReviewLimitReached = "review_limit_reached"
+
+// WarningTokenBudgetReached marks work skipped or interrupted by the run's token budget.
+const WarningTokenBudgetReached = "token_budget_reached"
 
 // recordGraceRoundLimit records which declared budget reached its grace round,
 // and the round's verdict on the task. The verdict is part of the message

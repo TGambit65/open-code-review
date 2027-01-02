@@ -674,3 +674,32 @@ func TestWorkspaceShallowHeadComparison(test *testing.T) {
 		test.Fatalf("shallow workspace did not use HEAD as its base: %+v", diffs[0])
 	}
 }
+
+func TestSnapshotIgnoresUserSubmoduleFormat(t *testing.T) {
+	repo := initBareRepo(t)
+	runGitTest(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",sub")
+	writeCommit(t, repo, "a.go", "package a\n", "base")
+	runGitTest(t, repo, "rm", "-q", "--cached", "sub")
+	if err := os.WriteFile(filepath.Join(repo, "a.go"), []byte("package b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, repo, "config", "diff.submodule", "log")
+
+	base := NewWorkspaceProvider(repo, nil).ResolveInput(t.Context())
+	snapshot, err := CaptureWorkspace(t.Context(), repo, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Close()
+	set := snapshot.PreviewDiffs()
+	var paths []string
+	for _, d := range append(set.Included, set.Excluded...) {
+		paths = append(paths, d.OldPath)
+		if d.OldPath == "a.go" && strings.Contains(d.Diff, "Submodule") {
+			t.Errorf("a.go's diff carries the submodule's change:\n%s", d.Diff)
+		}
+	}
+	if !slices.Contains(paths, "sub") {
+		t.Errorf("the removed submodule is not listed: %v", paths)
+	}
+}

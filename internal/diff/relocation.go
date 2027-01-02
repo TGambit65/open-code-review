@@ -98,21 +98,73 @@ func ReLocateComment(
 // extractCodeBlock extracts the content of the first fenced code block from text.
 // Returns empty string if no code block is found.
 func extractCodeBlock(text string) string {
-	text = strings.TrimSpace(text)
-	start := strings.Index(text, "```")
-	if start < 0 {
+	lines := strings.Split(text, "\n")
+	fenceLen, loose := 0, false
+	var body []string
+	for _, raw := range lines {
+		line := strings.TrimSuffix(raw, "\r")
+		if fenceLen == 0 {
+			if n, ok := openingBacktickFence(line); ok {
+				fenceLen = n
+			} else if strings.Contains(line, "```") {
+				loose = true
+			}
+			continue
+		}
+		if isClosingBacktickFence(line, fenceLen) {
+			return trimBlankLines(strings.Join(body, "\n"))
+		}
+		body = append(body, line)
+	}
+	if loose {
+		return looseCodeBlock(text)
+	}
+	return ""
+}
+
+// looseCodeBlock reads a block whose opening fence is not at the start of a
+// line, such as one inside a list item or right after a sentence. A wrong guess
+// does no harm: the code still has to match the diff to move a comment.
+func looseCodeBlock(text string) string {
+	_, rest, _ := strings.Cut(text, "```")
+	_, rest, _ = strings.Cut(rest, "\n")
+	body, _, closed := strings.Cut(rest, "```")
+	if !closed {
 		return ""
 	}
-	afterOpen := start + 3
-	// Skip optional language tag on the opening fence line.
-	if nl := strings.IndexByte(text[afterOpen:], '\n'); nl >= 0 {
-		afterOpen += nl + 1
-	} else {
-		return ""
+	return strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+}
+
+func trimBlankLines(s string) string {
+	lines := strings.Split(s, "\n")
+	start := 0
+	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
+		start++
 	}
-	end := strings.Index(text[afterOpen:], "```")
-	if end < 0 {
-		return ""
+	end := len(lines)
+	for end > start && strings.TrimSpace(lines[end-1]) == "" {
+		end--
 	}
-	return strings.TrimSpace(text[afterOpen : afterOpen+end])
+	return strings.Join(lines[start:end], "\n")
+}
+
+func openingBacktickFence(line string) (int, bool) {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 {
+		return 0, false
+	}
+	n := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
+	if n < 3 || strings.ContainsRune(trimmed[n:], '`') {
+		return 0, false
+	}
+	return n, true
+}
+
+func isClosingBacktickFence(line string, fenceLen int) bool {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 {
+		return false
+	}
+	n := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
+	return n >= fenceLen && strings.Trim(trimmed[n:], " \t") == ""
 }

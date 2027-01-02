@@ -179,6 +179,35 @@ func TestFileFind_GitRepo_WorkspaceMode(t *testing.T) {
 	}
 }
 
+func TestFileFind_UnmergedPathAppearsOnce(t *testing.T) {
+	dir := setupFileFindRepo(t)
+	cmd := exec.Command("git", "rev-parse", "HEAD:main.go")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.TrimSpace(string(out))
+
+	// A merge conflict stores multiple entries for the same path in the index.
+	cmd = exec.Command("git", "update-index", "--index-info")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader("100644 " + blob + " 2\tconflict.go\n" +
+		"100644 " + blob + " 3\tconflict.go\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("update-index: %v: %s", err, out)
+	}
+
+	p := NewFileFind(&FileReader{RepoDir: dir, Mode: ModeWorkspace})
+	got, err := p.Execute(t.Context(), map[string]any{"query_name": "conflict.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "conflict.go" {
+		t.Fatalf("expected one conflict.go entry, got %q", got)
+	}
+}
+
 func TestFileFind_GitRepo_CommitMode(t *testing.T) {
 	dir := setupFileFindRepo(t)
 	cmd := exec.Command("git", "rev-parse", "HEAD")
@@ -402,5 +431,32 @@ func TestFileFind_NonASCIIPath(t *testing.T) {
 				t.Errorf("expected to find %q, but got: %q", wantBase, got)
 			}
 		})
+	}
+}
+
+func TestFileFind_StringTypedCaseSensitive(t *testing.T) {
+	dir := setupFileFindRepo(t)
+	p := NewFileFind(&FileReader{RepoDir: dir, Mode: ModeWorkspace})
+
+	got, err := p.Execute(context.Background(), map[string]any{
+		"query_name":     "Makefile",
+		"case_sensitive": "true",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "Makefile") {
+		t.Errorf(`case_sensitive "true" must find exact Makefile, got: %s`, got)
+	}
+
+	got, err = p.Execute(context.Background(), map[string]any{
+		"query_name":     "makefile",
+		"case_sensitive": "true",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "Makefile") {
+		t.Errorf(`case_sensitive "true" must not match makefile against Makefile, got: %s`, got)
 	}
 }

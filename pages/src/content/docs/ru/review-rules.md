@@ -91,6 +91,8 @@ OCR использует [`bmatcuk/doublestar/v4`](https://pkg.go.dev/github.com
 > регистру перед сопоставлением). Если сомневаетесь, используйте `ocr rules check
 <path>` для проверки.
 
+Файл правил (пользовательский, проектный или глобальный) с ошибкой в синтаксисе glob, например с незакрытым классом символов или обратной косой чертой в конце, отклоняется при загрузке. В сообщении указаны файл и неверная запись `include`, `exclude` или `rules[].path`. Параметр `--exclude` проверяется до начала работы review, scan или delegate, поэтому опечатка в исключении не добавит файлы в ревью незаметно.
+
 ### Переопределение для отдельного PR
 
 ```bash
@@ -131,6 +133,16 @@ ocr review --rule ./.review-rules-only-for-this-pr.json
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 Кроме того, `.env` и любой вариант `.env.*` тоже считаются секретным путём; исключение — шаблоны `.env.example`, `.env.sample` и `.env.template`.
 
@@ -262,6 +274,11 @@ ocr review --rule ./.review-rules-only-for-this-pr.json
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+Эти шаблоны сопоставляются без учёта регистра, с одним уточнением: если имя
+файла в шаблоне — это `*` и слово с заглавной буквы (`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`),
+это слово должно начинать новое слово в имени файла. `FooTest.java`, `FooTEST.java`, `foo_test.java`
+исключаются, а `Contest.java`, `Latest.swift`, `Aspec.hs` остаются в ревью.
 
 `**/build/**` и `**/bin/**` намеренно отсутствуют: во многих проектах в них
 лежат написанные вручную исходники.

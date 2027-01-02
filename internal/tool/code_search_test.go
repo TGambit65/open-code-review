@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -154,6 +155,32 @@ func TestGitGrep_WorkspaceMode_Found(t *testing.T) {
 	if !strings.Contains(result, "hello.go") {
 		t.Errorf("expected hello.go in result, got: %s", result)
 	}
+}
+
+func TestGitGrep_WorkspaceMode_SubmoduleRecurseConfig(t *testing.T) {
+	dir := setupTestRepo(t)
+	// git reads submodule.recurse as an implicit --recurse-submodules, which
+	// it refuses to combine with --untracked.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "submodule.recurse")
+	t.Setenv("GIT_CONFIG_VALUE_0", "true")
+
+	p := NewCodeSearch(&FileReader{RepoDir: dir, Ref: "", Mode: ModeWorkspace})
+	result, err := p.gitGrep(context.Background(), "Hello", false, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, "hello.go") {
+		t.Errorf("expected hello.go in result, got: %s", result)
+	}
+}
+
+func TestBuildGrepArgs_SubmoduleRecurseScopedToWorkspace(t *testing.T) {
+	workspace := NewCodeSearch(&FileReader{RepoDir: "/tmp", Ref: ""})
+	assertContains(t, workspace.buildGrepArgs("myFunc", false, false, false, nil), "--no-recurse-submodules")
+
+	commit := NewCodeSearch(&FileReader{RepoDir: "/tmp", Ref: "abc1234"})
+	assertNotContains(t, commit.buildGrepArgs("myFunc", false, false, false, nil), "--no-recurse-submodules")
 }
 
 func TestGitGrep_WorkspaceMode_NoMatch(t *testing.T) {
@@ -1162,6 +1189,80 @@ func TestCodeSearchExcerptsWithCRLFAndGitColumns(t *testing.T) {
 		result, err := search.Execute(t.Context(), map[string]any{"search_text": tc.query})
 		if err != nil || !strings.Contains(result, tc.want) {
 			t.Fatalf("search for %q: got %q, %v, want row %q", tc.query, result, err, tc.want)
+		}
+	}
+}
+
+func TestCodeSearchProvider_Execute_StringTypedBooleans(t *testing.T) {
+	dir := setupTestRepo(t)
+	p := NewCodeSearch(&FileReader{RepoDir: dir, Mode: ModeWorkspace})
+
+	run := func(args map[string]any) string {
+		t.Helper()
+		got, err := p.Execute(context.Background(), args)
+		if err != nil {
+			t.Fatalf("Execute(%v): %v", args, err)
+		}
+		return got
+	}
+
+	if got := run(map[string]any{"search_text": "HELLO", "case_sensitive": "true"}); strings.Contains(got, "hello.go") {
+		t.Errorf(`case_sensitive "true" must not match HELLO against Hello, got: %s`, got)
+	}
+	if got := run(map[string]any{"search_text": "Hello", "case_sensitive": "true"}); !strings.Contains(got, "hello.go") {
+		t.Errorf(`case_sensitive "true" must still match exact Hello, got: %s`, got)
+	}
+
+	if got := run(map[string]any{"search_text": "Hel+o", "use_perl_regexp": "true"}); !strings.Contains(got, "hello.go") {
+		t.Errorf(`use_perl_regexp "true" must treat the pattern as a regexp, got: %s`, got)
+	}
+}
+
+func TestCodeSearchSkipsSecretPaths(t *testing.T) {
+	dir := setupTestRepo(t)
+	writeTestFile(t, dir, ".env", "SERVICE_KEY=needle\n")
+	writeTestFile(t, dir, "pkg/.env.production", "SERVICE_KEY=needle\n")
+	writeTestFile(t, dir, "pkg/server.pem", "SERVICE_KEY=needle\n")
+	if runtime.GOOS != "windows" {
+		for _, folder := range []string{"q\"uote", "co:lon"} {
+			if err := os.Mkdir(filepath.Join(dir, folder), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, dir, folder+"/.env", "SERVICE_KEY=needle\n")
+			writeTestFile(t, dir, folder+"/plain.txt", "needle\n")
+		}
+	}
+	writeTestFile(t, dir, "config.go", "package main // needle\n")
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "add settings"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	head := getHeadCommit(t, dir)
+
+	for _, reader := range []*FileReader{
+		{RepoDir: dir, Mode: ModeWorkspace},
+		{RepoDir: dir, Mode: ModeCommit, Ref: head},
+	} {
+		p := NewCodeSearch(reader)
+		got, err := p.Execute(context.Background(), map[string]any{"search_text": "needle"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, "config.go") || strings.Contains(got, ".env") || strings.Contains(got, ".pem") || strings.Contains(got, "SERVICE_KEY") {
+			t.Errorf("ref %q: got %q, want only ordinary files", reader.Ref, got)
+		}
+		if runtime.GOOS != "windows" && (!strings.Contains(got, "q\"uote/plain.txt") || !strings.Contains(got, "co:lon/plain.txt")) {
+			t.Errorf("ref %q: got %q, want files whose folder names hold a quote or a colon", reader.Ref, got)
+		}
+		got, err = p.Execute(context.Background(), map[string]any{"search_text": "SERVICE_KEY"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := CodeSearchNoMatches(false); got != want {
+			t.Errorf("ref %q: got %q when only secret files match, want %q", reader.Ref, got, want)
 		}
 	}
 }

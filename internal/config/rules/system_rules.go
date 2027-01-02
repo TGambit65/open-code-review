@@ -171,40 +171,19 @@ func (r *SystemRule) CanonicalConfig() []string {
 func (r *SystemRule) resolveDetail(path string) RuleDetail {
 	lowerPath := strings.ToLower(path)
 	for _, pr := range r.PathRules {
-		expanded := expandBraces(pr.Pattern)
-		for _, p := range expanded {
-			if matched, _ := doublestar.Match(strings.ToLower(p), lowerPath); matched {
-				return RuleDetail{Rule: pr.Rule, Source: "system", Pattern: pr.Pattern}
-			}
+		if matchGlob(pr.Pattern, lowerPath) {
+			return RuleDetail{Rule: pr.Rule, Source: "system", Pattern: pr.Pattern}
 		}
 	}
 	return RuleDetail{Rule: r.DefaultRule, Source: "system", Pattern: "default"}
 }
 
-// expandBraces turns "{a,b,c}" style patterns into individual strings.
-// e.g. "*.go.{java,kotlin}" → ["*.go.java", "*.go.kotlin"].
-// If no braces exist, returns the original pattern unchanged.
-func expandBraces(s string) []string {
-	openIdx := strings.IndexByte(s, '{')
-	if openIdx < 0 {
-		return []string{s}
-	}
-
-	closeIdx := strings.IndexByte(s[openIdx:], '}')
-	if closeIdx < 0 {
-		return []string{s}
-	}
-	closeIdx += openIdx
-
-	prefix := s[:openIdx]
-	suffix := s[closeIdx+1:]
-	options := strings.Split(s[openIdx+1:closeIdx], ",")
-
-	results := make([]string, 0, len(options))
-	for _, opt := range options {
-		results = append(results, prefix+opt+suffix)
-	}
-	return results
+// matchGlob reports whether pattern matches lowerPath, ignoring case.
+// doublestar expands {a,b} groups itself, nested groups and backslash escapes
+// included, so the pattern is handed over whole rather than split up front.
+func matchGlob(pattern, lowerPath string) bool {
+	matched, _ := doublestar.Match(strings.ToLower(pattern), lowerPath)
+	return matched
 }
 
 // ProjectRuleEntry is a single entry in .opencodereview/rule.json.
@@ -221,11 +200,42 @@ type ProjectRule struct {
 	Exclude []string           `json:"exclude,omitempty"`
 }
 
+func (r *ProjectRule) validatePatterns() error {
+	filter := FileFilter{Include: r.Include, Exclude: r.Exclude}
+	if err := filter.Validate(); err != nil {
+		return err
+	}
+	for i, entry := range r.Rules {
+		if !doublestar.ValidatePattern(entry.Path) {
+			return fmt.Errorf("rules[%d].path: invalid glob pattern %q", i, entry.Path)
+		}
+	}
+	return nil
+}
+
 // FileFilter holds the merged user-configured include/exclude glob patterns
 // collected from all rule.json layers (custom, project, global).
 type FileFilter struct {
 	Include []string
 	Exclude []string
+}
+
+// Validate reports malformed patterns before they can silently change file selection.
+func (f *FileFilter) Validate() error {
+	for _, group := range []struct {
+		name     string
+		patterns []string
+	}{
+		{"include", f.Include},
+		{"exclude", f.Exclude},
+	} {
+		for i, pattern := range group.patterns {
+			if !doublestar.ValidatePattern(pattern) {
+				return fmt.Errorf("%s[%d]: invalid glob pattern %q", group.name, i, pattern)
+			}
+		}
+	}
+	return nil
 }
 
 // HasInclude reports whether any include patterns are configured.
@@ -238,11 +248,8 @@ func (f *FileFilter) HasInclude() bool {
 func (f *FileFilter) IsUserExcluded(path string) bool {
 	lowerPath := strings.ToLower(path)
 	for _, pattern := range f.Exclude {
-		expanded := expandBraces(pattern)
-		for _, p := range expanded {
-			if matched, _ := doublestar.Match(strings.ToLower(p), lowerPath); matched {
-				return true
-			}
+		if matchGlob(pattern, lowerPath) {
+			return true
 		}
 	}
 	return false
@@ -257,11 +264,8 @@ func (f *FileFilter) IsUserIncluded(path string) bool {
 	}
 	lowerPath := strings.ToLower(path)
 	for _, pattern := range f.Include {
-		expanded := expandBraces(pattern)
-		for _, p := range expanded {
-			if matched, _ := doublestar.Match(strings.ToLower(p), lowerPath); matched {
-				return true
-			}
+		if matchGlob(pattern, lowerPath) {
+			return true
 		}
 	}
 	return false
@@ -397,6 +401,9 @@ func loadGlobalRule() (*ProjectRule, error) {
 	if err := json.Unmarshal(data, &pr); err != nil {
 		return nil, fmt.Errorf("unmarshal global rule: %w", err)
 	}
+	if err := pr.validatePatterns(); err != nil {
+		return nil, fmt.Errorf("validate global rule %s: %w", path, err)
+	}
 	resolveRuleEntries(pr.Rules, filepath.Dir(path), "")
 	return &pr, nil
 }
@@ -409,6 +416,9 @@ func loadRuleFile(path string) (*ProjectRule, error) {
 	var pr ProjectRule
 	if err := json.Unmarshal(data, &pr); err != nil {
 		return nil, fmt.Errorf("unmarshal rule file %s: %w", path, err)
+	}
+	if err := pr.validatePatterns(); err != nil {
+		return nil, fmt.Errorf("validate rule file %s: %w", path, err)
 	}
 	resolveRuleEntries(pr.Rules, filepath.Dir(path), "")
 	return &pr, nil
@@ -453,6 +463,9 @@ func loadProjectRule(repoDir string, strict bool) (*ProjectRule, error) {
 	var pr ProjectRule
 	if err := json.Unmarshal(data, &pr); err != nil {
 		return nil, fmt.Errorf("unmarshal project rule: %w", err)
+	}
+	if err := pr.validatePatterns(); err != nil {
+		return nil, fmt.Errorf("validate project rule %s: %w", path, err)
 	}
 	if err := resolveRuleEntries(pr.Rules, repoDir, confineRoot); strict && err != nil {
 		return nil, err
@@ -561,11 +574,8 @@ func matchProjectRuleEntry(pr *ProjectRule, path string) *ProjectRuleEntry {
 		if entry.Rule == "" && !entry.MergeSystemRule {
 			continue
 		}
-		expanded := expandBraces(entry.Path)
-		for _, p := range expanded {
-			if matched, _ := doublestar.Match(strings.ToLower(p), lowerPath); matched {
-				return entry
-			}
+		if matchGlob(entry.Path, lowerPath) {
+			return entry
 		}
 	}
 	return nil

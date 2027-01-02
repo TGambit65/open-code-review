@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	allowedext "github.com/alibaba/open-code-review/internal/config/allowlist"
 )
 
 const (
@@ -51,8 +53,14 @@ func (p *CodeSearchProvider) Execute(ctx context.Context, args map[string]any) (
 
 func (p *CodeSearchProvider) execute(ctx context.Context, args map[string]any) (string, error) {
 	searchText, _ := args["search_text"].(string)
-	caseSensitive, _ := args["case_sensitive"].(bool)
-	usePerlRegexp, _ := args["use_perl_regexp"].(bool)
+	caseSensitive, err := boolArg(args, "case_sensitive")
+	if err != nil {
+		return "", err
+	}
+	usePerlRegexp, err := boolArg(args, "use_perl_regexp")
+	if err != nil {
+		return "", err
+	}
 
 	patterns, err := NormalizeFilePatterns(args["file_patterns"])
 	if err != nil {
@@ -109,7 +117,11 @@ func (p *CodeSearchProvider) buildGrepArgs(searchText string, caseSensitive bool
 		// honoring .gitignore and skipping .git (via --exclude-standard).
 		cmdArgs = append(cmdArgs, "--no-index", "--exclude-standard")
 	} else if p.FileReader.Ref == "" {
-		cmdArgs = append(cmdArgs, "--untracked")
+		// git refuses --untracked together with --recurse-submodules, and a
+		// global submodule.recurse=true adds the latter implicitly. Turn it off
+		// explicitly in workspace mode, where recursing was never possible.
+		// Ref mode keeps the setting so submodule contents stay searchable.
+		cmdArgs = append(cmdArgs, "--untracked", "--no-recurse-submodules")
 	}
 
 	if !caseSensitive {
@@ -121,7 +133,7 @@ func (p *CodeSearchProvider) buildGrepArgs(searchText string, caseSensitive bool
 		cmdArgs = append(cmdArgs, "-F")
 	}
 
-	cmdArgs = append(cmdArgs, "-n", "--column", "--no-color")
+	cmdArgs = append(cmdArgs, "-n", "--column", "--no-color", "-z")
 	// git grep limits matches per file. Fetch one extra to distinguish an exact
 	// limit from truncated results, then enforce the global limit below.
 	cmdArgs = append(cmdArgs, "--max-count", fmt.Sprintf("%d", gitGrepMaxCount+1))
@@ -235,12 +247,9 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 	var fileOrder []string
 	seen := make(map[string]bool)
 
-	hasRef := p.FileReader.Ref != ""
-	splitN := 4
-	offset := 0
-	if hasRef {
-		splitN = 5
-		offset = 1
+	refPrefix := ""
+	if p.FileReader.Ref != "" {
+		refPrefix = p.FileReader.Ref + ":"
 	}
 
 	matchCount := 0
@@ -250,12 +259,17 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, ":", splitN)
-		if len(parts) < splitN {
+		// With -z, NUL ends each field and Git prints the path as it is instead
+		// of quoting it, so the check below sees the real name.
+		parts := strings.SplitN(line, "\x00", 4)
+		if len(parts) < 4 {
 			continue
 		}
-		fname := parts[offset]
-		ln, parseErr := strconv.Atoi(parts[offset+1])
+		fname := strings.TrimPrefix(parts[0], refPrefix)
+		if allowedext.IsProtectedPath(fname) {
+			continue
+		}
+		ln, parseErr := strconv.Atoi(parts[1])
 		if parseErr != nil {
 			continue
 		}
@@ -266,8 +280,8 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 			truncated = true
 			continue
 		}
-		text := parts[offset+3]
-		column, err := strconv.Atoi(parts[offset+2])
+		text := parts[3]
+		column, err := strconv.Atoi(parts[2])
 		if err != nil || column < 1 || column-1 > len(text) {
 			continue
 		}
@@ -278,6 +292,10 @@ func (p *CodeSearchProvider) gitGrep(ctx context.Context, searchText string, cas
 		}
 		fileMatches[fname] = append(fileMatches[fname], match{lineNum: ln, content: snippet, excerpted: len(snippet) < len(text)})
 		matchCount++
+	}
+
+	if matchCount == 0 && err == nil {
+		return CodeSearchNoMatches(usePerlRegexp), nil
 	}
 
 	var sb strings.Builder

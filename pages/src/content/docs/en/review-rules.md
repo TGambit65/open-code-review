@@ -89,6 +89,12 @@ for matching:
 > Patterns are matched **case-insensitively** (file path is lowercased
 > before matching). When in doubt, use `ocr rules check <path>` to confirm.
 
+Malformed glob syntax, such as an unclosed character class or a trailing escape,
+is rejected when a custom, project or global rule file is loaded. The error names
+the file and the invalid `include`, `exclude` or `rules[].path` entry. The
+`--exclude` option is validated before review, scan or delegate work begins, so a
+mistyped exclusion cannot silently select files for review.
+
 ### Per-PR override
 
 ```bash
@@ -129,6 +135,16 @@ The built-in secret paths are not reviewed (see
 - `**/.npmrc`
 - `**/.pypirc`
 - `**/.dockercfg`
+- `**/.docker/config.json`
+- `**/.aws/credentials`
+- `**/.kube/config`
+- `**/.git-credentials`
+- `**/.pgpass`
+- `**/.cargo/credentials`
+- `**/.cargo/credentials.toml`
+- `**/.gem/credentials`
+- `**/.vault-token`
+- `**/.config/gh/hosts.yml`
 
 `.env` and any `.env.*` variant is likewise treated as a secret path, except the templates `.env.example`, `.env.sample`, and `.env.template`.
 
@@ -260,6 +276,11 @@ caches, and build outputs:
 - `**/.terraform.lock.hcl`
 - `**/.stack-work/**`
 - `**/coverage/lcov-report/**`
+
+These patterns match case-insensitively, with one refinement: when a
+pattern's file name is `*` followed by a capitalized word (`**/*Test.java`, `**/*Tests.swift`, `**/*Spec.hs`),
+that word has to start a new word of the file name. `FooTest.java`, `FooTEST.java`, `foo_test.java` are
+excluded; `Contest.java`, `Latest.swift`, `Aspec.hs` stay in review.
 
 `**/build/**` and `**/bin/**` are deliberately absent: projects keep
 hand-written sources in both.

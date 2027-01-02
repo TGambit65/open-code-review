@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -290,11 +291,10 @@ func (s MainLoopStop) Reason() string {
 }
 
 func (r *Runner) Run(ctx context.Context, messages []llm.Message, taskKey string) (RunResult, error) {
-	completed, stop, err := r.runMainTask(ctx, messages, taskKey)
-	return RunResult{Completed: completed, StopReason: stop}, err
+	return r.runMainTask(ctx, messages, taskKey)
 }
 
-func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKey string) (bool, MainLoopStop, error) {
+func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKey string) (RunResult, error) {
 	// Every round of this loop re-sends the growing conversation, so each
 	// request is a prefix extension of the previous one — exactly what
 	// provider prompt caches reuse. Scope the affinity key to this subtask's
@@ -322,7 +322,7 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
 	for toolReqCount > 0 {
 		select {
 		case <-ctx.Done():
-			return false, StopNone, ctx.Err()
+			return RunResult{Started: started}, ctx.Err()
 		default:
 		}
 
@@ -361,13 +361,13 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
 			llmSpan.End()
 			if errors.Is(err, llm.ErrTokenBudget) {
 				if !started {
-					return false, StopTokenBudget, nil
+					return RunResult{StopReason: StopTokenBudget}, nil
 				}
 				stop = StopTokenBudget
 				break
 			}
 			telemetry.RecordLLMRequest(ctx, r.deps.Model, duration, 0, "error")
-			return false, StopNone, fmt.Errorf("LLM completion error: %w", err)
+			return RunResult{Started: started}, fmt.Errorf("LLM completion error: %w", err)
 		}
 		started = true
 		rec.SetResponse(resp, duration)
@@ -410,7 +410,8 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
 		}
 
 		var results []ToolCallResult
-		taskCompleted := false
+		var completionIndexes []int
+		needsFollowUp := false
 		hasValidResult := false
 
 		// Capture the model's native reasoning content for this turn. Models
@@ -419,33 +420,39 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
 		thinking := resp.ReasoningContent()
 		for _, call := range calls {
 			cp := r.executeTool(ctx, request.Tools, taskKey, call, rec, thinking)
-			if cp.Action == Fail {
-				return false, StopNone, fmt.Errorf("task failed: %s", cp.Content)
-			} else if cp.Action == Complete {
-				results = append(results, ToolCallResult{
-					ToolCallID: call.ID,
-					Name:       call.Function.Name,
-					Result:     cp.Content,
-				})
-				taskCompleted = true
-			} else if cp.Content != "" {
-				results = append(results, ToolCallResult{
-					ToolCallID: call.ID,
-					Name:       call.Function.Name,
-					Result:     cp.Content,
-				})
+			switch cp.Action {
+			case Fail:
+				return RunResult{Started: started}, fmt.Errorf("task failed: %s", cp.Content)
+			case Complete:
+				completionIndexes = append(completionIndexes, len(results))
+			case RequireFollowUp:
+				needsFollowUp = true
 				hasValidResult = true
-			} else {
-				results = append(results, ToolCallResult{
-					ToolCallID: call.ID,
-					Name:       call.Function.Name,
-					Result:     "Error: Tool execution returned no result.",
-				})
+				if cp.Content == "" {
+					cp.Content = "Error: Tool call rejected. Correct the arguments and try again."
+				}
+			default:
+				if cp.Content == "" {
+					cp.Content = "Error: Tool execution returned no result."
+				} else {
+					hasValidResult = true
+				}
 			}
+			results = append(results, ToolCallResult{
+				ToolCallID: call.ID,
+				Name:       call.Function.Name,
+				Result:     cp.Content,
+			})
 		}
 
-		if taskCompleted {
-			return true, StopNone, nil
+		// A later call in the same turn can still defer an earlier completion.
+		if len(completionIndexes) > 0 {
+			if !needsFollowUp {
+				return RunResult{Completed: true, Started: started}, nil
+			}
+			for _, i := range completionIndexes {
+				results[i].Result = fmt.Sprintf("Completion deferred. Correct the rejected tool call before calling %s again.", results[i].Name)
+			}
 		}
 		if !hasValidResult {
 			consecutiveEmptyRounds++
@@ -492,17 +499,21 @@ func (r *Runner) runMainTask(ctx context.Context, messages []llm.Message, taskKe
 			fmt.Fprintf(stdout.Writer(), "[ocr] Token budget exceeded (used %d > budget %d) for %s.\n", r.TotalTokensUsed(), r.deps.MaxTokensBudget, taskKey)
 		}
 	}
-	if stop == StopMaxRounds || stop == StopTokenBudget {
-		completed, finalStop, err := r.runGraceRound(ctx, messages, taskKey, sessionID, started, stop)
+	// Skip the grace round if no main-loop request succeeded: there is no
+	// partial investigation to finalize, and an unbudgeted grace prompt can
+	// falsely complete an unstarted task.
+	if started && (stop == StopMaxRounds || stop == StopTokenBudget) {
+		completed, finalStop, err := r.runGraceRound(ctx, messages, taskKey, sessionID, stop)
+		result := RunResult{Completed: completed, StopReason: finalStop, Started: true}
 		if !r.task.Grace.ReportErrors {
-			return completed, finalStop, nil
+			return result, nil
 		}
-		return completed, finalStop, err
+		return result, err
 	}
-	return false, stop, nil
+	return RunResult{StopReason: stop, Started: started}, nil
 }
 
-// Check the current request before dispatch so restricted rounds cannot invoke
+// Check the round's definitions before dispatch so restricted rounds cannot invoke
 // providers or completion actions that were only available in earlier rounds.
 func (r *Runner) executeTool(ctx context.Context, definitions []llm.ToolDef, taskKey string, call llm.ToolCall, rec *session.TaskRecord, thinking string) ToolOutcome {
 	for _, definition := range definitions {
@@ -520,7 +531,7 @@ func (r *Runner) tokenBudgetExceeded() bool {
 	return budget > 0 && r.TotalTokensUsed() > budget
 }
 
-func (r *Runner) runGraceRound(ctx context.Context, messages []llm.Message, taskKey string, sessionID string, started bool, stop MainLoopStop) (bool, MainLoopStop, error) {
+func (r *Runner) runGraceRound(ctx context.Context, messages []llm.Message, taskKey string, sessionID string, stop MainLoopStop) (bool, MainLoopStop, error) {
 	graceDefs := r.task.Grace.Tools
 	if len(graceDefs) == 0 {
 		return false, stop, nil
@@ -538,17 +549,25 @@ func (r *Runner) runGraceRound(ctx context.Context, messages []llm.Message, task
 	startTime := time.Now()
 	reqCtx := r.RequestContext(ctx, taskKey, rec.Type, rec.RequestNo)
 
+	// Replayed reasoning that is bound to the tool list can be rejected once the
+	// list changes, so such a conversation keeps its declarations and the
+	// grace definitions only limit what executeTool accepts.
+	tools := graceDefs
+	if slices.ContainsFunc(messages, func(m llm.Message) bool { return m.Native.BindsTools() }) {
+		tools = r.task.ToolDefs
+	}
+
 	_, llmSpan := telemetry.StartLLMSpan(ctx, r.deps.Model)
 	request := llm.ChatRequest{
 		Model:     r.deps.Model,
 		Messages:  messages,
-		Tools:     graceDefs,
+		Tools:     tools,
 		MaxTokens: r.task.MaxCompletionTokens,
 		SessionID: sessionID,
 	}
 	var resp *llm.ChatResponse
 	var err error
-	if client, ok := r.deps.LLMClient.(llm.FinalSubmissionClient); ok && started {
+	if client, ok := r.deps.LLMClient.(llm.FinalSubmissionClient); ok {
 		var budgetReached bool
 		resp, budgetReached, err = client.FinalSubmission(reqCtx, request)
 		if budgetReached {
@@ -588,15 +607,21 @@ func (r *Runner) runGraceRound(ctx context.Context, messages []llm.Message, task
 		return false, stop, nil
 	}
 
-	// Any explicit failure keeps the round incomplete, even if another tool
-	// in the same response reported completion.
+	// Only an explicit failure overrides completion in the final round.
 	completed := false
 	failed := false
 	thinking := resp.ReasoningContent()
 	for _, call := range calls {
-		checkpoint := r.executeTool(ctx, request.Tools, taskKey, call, rec, thinking)
-		completed = completed || checkpoint.Action == Complete
-		failed = failed || checkpoint.Action == Fail
+		checkpoint := r.executeTool(ctx, graceDefs, taskKey, call, rec, thinking)
+		switch checkpoint.Action {
+		case Complete:
+			completed = true
+		case Fail:
+			failed = true
+		case RequireFollowUp:
+			r.RecordWarning("tool_retry_unavailable", taskKey,
+				call.Function.Name+" was rejected in the final round and could not be retried.")
+		}
 	}
 	return completed && !failed, stop, nil
 }

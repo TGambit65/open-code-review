@@ -23,6 +23,8 @@ Review ve Scan ajanları bu araçları ana döngüde çağırır. Plan aşaması
 
 Dosyayı satır numaralarıyla okur, dizin kabul etmez. `IS_TRUNCATED` sonucun kesildiğini belirtir. 500 satır veya 256 KiB sınırına ulaşıldığında `LINE_RANGE` içindeki son satırdan sonraki satırla devam edin. Her satır en fazla 2.048 bayttır. Aralığı daraltmak satırın kesilen kısmını geri getirmez.
 
+`.env`, `id_rsa` ve `.netrc` gibi kimlik bilgisi dosyaları, `.pem` gibi anahtar dosyaları ve `.git` içindeki her şey reddedilir. `code_search` bunları sonuçlarına eklemez.
+
 | Parametre | Tür | Varsayılan | Açıklama |
 |---|---|---|---|
 | `file_path` | string | Zorunlu | Depo köküne göre yol. |

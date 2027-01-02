@@ -403,8 +403,12 @@ func sanitizeEndpointHost(rawURL string) string {
 // applyCLIExcludes appends user-supplied --exclude patterns (already split
 // into a []string) onto cc.FileFilter.Exclude. Creates the FileFilter if
 // none was returned by rule.json layers. Idempotent on empty input.
-func applyCLIExcludes(cc *commonContext, patterns []string) {
+func applyCLIExcludes(cc *commonContext, patterns []string) error {
+	if err := (&rules.FileFilter{Exclude: patterns}).Validate(); err != nil {
+		return fmt.Errorf("--exclude: %w", err)
+	}
 	applyCLIExcludesFor(os.Stderr, runtime.GOOS, cc, patterns)
+	return nil
 }
 
 func applyCLIExcludesFor(w io.Writer, goos string, cc *commonContext, patterns []string) {
@@ -932,9 +936,13 @@ func emitRunResult(
 		q.Restore()
 	}
 
+	reviewed := ag.FilesReviewed()
+	if manifest != nil {
+		reviewed = int64(len(manifest.Coverage.Completed) + len(manifest.Coverage.Reused))
+	}
 	if !machineReadable {
 		telemetry.PrintTraceSummary(telemetry.TraceSummary{
-			FilesReviewed:     ag.FilesReviewed(),
+			FilesReviewed:     reviewed,
 			CommentsGenerated: int64(len(comments)),
 			InputTokens:       ag.TotalInputTokens(),
 			OutputTokens:      ag.TotalOutputTokens(),
@@ -959,7 +967,7 @@ func emitRunResult(
 		if p, ok := ag.(interface{ FileGroups() []agent.FileGroupInfo }); ok {
 			groups = p.FileGroups()
 		}
-		return outputJSONWithWarnings(comments, ag.Warnings(), ag.FilesReviewed(),
+		return outputJSONWithWarnings(comments, ag.Warnings(), reviewed,
 			ag.TotalInputTokens(), ag.TotalOutputTokens(), ag.TotalTokensUsed(),
 			ag.TotalCacheReadTokens(), ag.TotalCacheWriteTokens(), duration,
 			ag.ProjectSummary(), ag.ToolCalls(), ag.ToolFailures(), traceID, resumeInfo, ag.SessionID(), manifest, ag.BudgetExceeded(), llmIdentity, out, retryReport, groups, analysis)

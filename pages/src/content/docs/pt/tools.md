@@ -23,6 +23,8 @@ Os agentes de Review e Scan chamam estas ferramentas no ciclo principal. A etapa
 
 Lê um arquivo com linhas numeradas, não um diretório. `IS_TRUNCATED` indica que o resultado foi truncado. Ao atingir o limite de 500 linhas ou 256 KiB, continue a partir da linha seguinte à última de `LINE_RANGE`. Cada linha tem um limite de 2.048 bytes. Reduzir o intervalo não recupera o trecho omitido da linha.
 
+Arquivos de credenciais, como `.env`, `id_rsa` e `.netrc`, arquivos de chaves, como `.pem`, e todo o conteúdo de `.git` são recusados. `code_search` não os inclui nos resultados.
+
 | Parâmetro | Tipo | Padrão | Descrição |
 |---|---|---|---|
 | `file_path` | string | Obrigatório | Caminho relativo à raiz do repositório. |

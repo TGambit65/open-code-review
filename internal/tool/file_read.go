@@ -5,11 +5,14 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	allowedext "github.com/alibaba/open-code-review/internal/config/allowlist"
 )
 
 const fileReadMaxLines = 500
@@ -73,6 +76,9 @@ func (p *FileReadProvider) execute(ctx context.Context, args map[string]any) (st
 	if filePath == "" {
 		return "Error: file_path is required", nil
 	}
+	if allowedext.IsProtectedPath(filePath) {
+		return secretFileRefusal(filePath), nil
+	}
 
 	startLine, err := ParseFileReadLine("start_line", args["start_line"])
 	if err != nil {
@@ -97,6 +103,9 @@ func (p *FileReadProvider) execute(ctx context.Context, args map[string]any) (st
 	}
 
 	lines, totalLines, err := p.FileReader.ReadLines(ctx, filePath, startLine, maxLines)
+	if errors.Is(err, errSecretTarget) {
+		return secretFileRefusal(filePath), nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +162,10 @@ func (p *FileReadProvider) execute(ctx context.Context, args map[string]any) (st
 		sb.WriteString(fmt.Sprintf("\nNote: Results truncated to %d lines. Please narrow your line range.\n", fileReadMaxLines))
 	}
 	return sb.String(), nil
+}
+
+func secretFileRefusal(filePath string) string {
+	return fmt.Sprintf("Error: reading secret file %q is not allowed", filePath)
 }
 
 // capFileReadLine caps one rendered line at fileReadMaxLineBytes. The cut
